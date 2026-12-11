@@ -116,8 +116,12 @@ public:
     uint8_t* getImageBase() const;
     uint32_t getImageSize() const;
     LoadedModule* getModule(const std::string& name);
+    void addDllSearchDir(const std::string& dir) { dll_dirs_.push_back(dir); }
 
 private:
+    const std::unordered_map<uint32_t, std::string>& ordinalNames(const std::string& dll_lower);
+    std::vector<std::string> dll_dirs_;
+    std::unordered_map<std::string, std::unordered_map<uint32_t, std::string>> ordinal_cache_;
     bool mapSections(const uint8_t* file_data, size_t file_size, LoadedModule& mod);
     bool resolveImports(LoadedModule& mod);
     bool applyRelocations(LoadedModule& mod, uint32_t delta);

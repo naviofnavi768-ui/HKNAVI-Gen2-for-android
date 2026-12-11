@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <algorithm>
+#include <iterator>
 
 #define TAG "PELoader"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -339,6 +340,14 @@ bool PELoader::resolveImports(LoadedModule& mod) {
                 func_name = (const char*)(mod.base + *orig + 2);
             }
 
+            if (!func_name) {
+                std::string dl = dll_name;
+                std::transform(dl.begin(), dl.end(), dl.begin(), ::tolower);
+                auto& names = ordinalNames(dl);
+                auto nit = names.find(ordinal);
+                if (nit != names.end()) func_name = nit->second.c_str();
+            }
+
             uint32_t addr = 0;
             if (func_name) {
                 addr = resolveApiAddress(dll_name, func_name);
@@ -455,9 +464,73 @@ uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& 
     return 0;
 }
 
+// WinCE COREDLL imports are by ordinal only; read the real DLL's export
+// table from the firmware files to learn each ordinal's name.
+const std::unordered_map<uint32_t, std::string>& PELoader::ordinalNames(const std::string& dll_lower) {
+    auto cit = ordinal_cache_.find(dll_lower);
+    if (cit != ordinal_cache_.end()) return cit->second;
+    auto& out = ordinal_cache_[dll_lower];
+
+    std::vector<uint8_t> f;
+    std::string found;
+    for (auto& dir : dll_dirs_) {
+        for (const std::string& n : {dll_lower, std::string("COREDLL.dll"), std::string("coredll.dll")}) {
+            if (n != dll_lower && dll_lower != "coredll.dll") continue;
+            std::ifstream in(dir + "/" + n, std::ios::binary);
+            if (!in) continue;
+            f.assign(std::istreambuf_iterator<char>(in), {});
+            found = dir + "/" + n;
+            break;
+        }
+        if (!f.empty()) break;
+    }
+    if (f.size() < 0x200) {
+        LOGW("No %s found for ordinal names (put it in DiskA/windows)", dll_lower.c_str());
+        return out;
+    }
+
+    auto* dos = (const DOS_HEADER*)f.data();
+    if (dos->e_magic != 0x5A4D || dos->e_lfanew + 0x200 > f.size()) return out;
+    auto* pe = (const PE_FILE_HEADER*)(f.data() + dos->e_lfanew);
+    auto* opt = (const PE_OPTIONAL_HEADER32*)((uint8_t*)pe + sizeof(PE_FILE_HEADER));
+    auto* dirs = (const DATA_DIRECTORY*)((uint8_t*)opt + offsetof(PE_OPTIONAL_HEADER32, NumberOfRvaAndSizes) + 4);
+    auto* secs = (const SECTION_HEADER*)((uint8_t*)opt + pe->SizeOfOptionalHeader);
+    int nsec = pe->NumberOfSections;
+
+    auto rva2off = [&](uint32_t rva) -> int64_t {
+        for (int i = 0; i < nsec; i++) {
+            uint32_t sz = std::max(secs[i].VirtualSize, secs[i].SizeOfRawData);
+            if (rva >= secs[i].VirtualAddress && rva < secs[i].VirtualAddress + sz) {
+                int64_t o = (int64_t)rva - secs[i].VirtualAddress + secs[i].PointerToRawData;
+                return o < (int64_t)f.size() ? o : -1;
+            }
+        }
+        return -1;
+    };
+
+    int64_t eo = rva2off(dirs[0].VirtualAddress);
+    if (dirs[0].VirtualAddress == 0 || eo < 0) return out;
+    const uint32_t* ed = (const uint32_t*)(f.data() + eo);
+    uint32_t base = ed[4], nnames = ed[6];
+    int64_t no = rva2off(ed[8]), oo = rva2off(ed[9]);
+    if (no < 0 || oo < 0) return out;
+    for (uint32_t i = 0; i < nnames; i++) {
+        uint32_t nrva = ((const uint32_t*)(f.data() + no))[i];
+        uint16_t idx = ((const uint16_t*)(f.data() + oo))[i];
+        int64_t so = rva2off(nrva);
+        if (so < 0) continue;
+        out[idx + base] = (const char*)(f.data() + so);
+    }
+    LOGI("Read %zu export names from %s", out.size(), found.c_str());
+    return out;
+}
+
 uint32_t PELoader::getEntryPoint() const {
     if (modules_.empty()) return 0;
-    return (uint32_t)(uintptr_t)(modules_[0].base + modules_[0].entry_point) | 1;
+    uint8_t* ep = modules_[0].base + modules_[0].entry_point;
+    // ARM-mode prologues are 32-bit words with condition AL (top nibble E).
+    bool arm_mode = (ep[3] & 0xF0) == 0xE0;
+    return (uint32_t)(uintptr_t)ep | (arm_mode ? 0 : 1);
 }
 
 uint8_t* PELoader::getImageBase() const {

@@ -304,6 +304,10 @@ Java_com_euavn_naviemu_NaviEngine_nativeInit(JNIEnv* env, jobject thiz,
     g_gps = new GpsBridge();
     g_gl = new GLBridge();
     g_loader = new PELoader();
+    g_loader->addDllSearchDir(data_dir + "/DiskA/windows");
+    g_loader->addDllSearchDir(data_dir + "/DiskA/Windows");
+    g_loader->addDllSearchDir(data_dir + "/DiskA/Application/Navi");
+    g_loader->addDllSearchDir(data_dir);
     g_api = new WinCEApi(*g_loader, *g_vfs, *g_gps);
     g_api->registerAll();
 
