@@ -86,8 +86,37 @@ public class MainActivity extends Activity implements LocationListener {
         btnDest.setOnClickListener(v -> NaviEngine.nativeButtonEvent(0x10016));
         btnMenu.setOnClickListener(v -> NaviEngine.nativeButtonEvent(0x10017));
 
+        Button btnLog = findViewById(R.id.btn_log);
+        btnLog.setOnClickListener(v -> new Thread(() -> {
+            String saved = saveLog("naviemu_log.txt");
+            runOnUiThread(() -> statusText.setText(saved != null
+                ? "로그 저장됨: " + saved : "로그 저장 실패"));
+        }).start());
+
         // Show button bar
         findViewById(R.id.button_bar).setVisibility(View.VISIBLE);
+    }
+
+    // Apps may read their own logcat without any permission or PC.
+    private String saveLog(String fileName) {
+        String[] dirs = {
+            dataPath,
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).getPath(),
+            String.valueOf(getExternalFilesDir(null)),
+        };
+        for (String dir : dirs) {
+            if (dir == null) continue;
+            File out = new File(dir, fileName);
+            try {
+                Process p = Runtime.getRuntime().exec(new String[]{
+                    "logcat", "-d", "-v", "time", "-f", out.getAbsolutePath()});
+                p.waitFor();
+                if (out.exists() && out.length() > 0) return out.getAbsolutePath();
+            } catch (Exception e) {
+                Log.w(TAG, "Log save failed at " + dir, e);
+            }
+        }
+        return null;
     }
 
     private String findDataPath() {
@@ -175,6 +204,13 @@ public class MainActivity extends Activity implements LocationListener {
                 }
             }
         }, 500, 500);
+
+        statusTimer.scheduleAtFixedRate(new TimerTask() {
+            @Override
+            public void run() {
+                saveLog("naviemu_log.txt");
+            }
+        }, 2000, 5000);
     }
 
     private String findNaviExe() {
