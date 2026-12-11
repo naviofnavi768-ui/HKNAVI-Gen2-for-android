@@ -197,7 +197,7 @@ static void crash_handler(int sig, siginfo_t* info, void* ctx) {
     static int g_segv_count = 0;
     if (sig == SIGSEGV && g_segv_count < MAX_SIGILL_SKIP) {
         uintptr_t fault = (uintptr_t)info->si_addr;
-        if (fault < 0x10000) {
+        if (fault < 0x100000) {
             g_segv_count++;
             auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
             bool thumb = (mc.arm_cpsr & 0x20) != 0;

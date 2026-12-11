@@ -370,11 +370,12 @@ void WinCEApi::registerWindow() {
         uint32_t* wc = (uint32_t*)(uintptr_t)a[0];
         uint32_t wndproc = wc[1]; // lpfnWndProc at offset 4
         uint32_t classNamePtr = wc[9]; // lpszClassName at offset 36
-        std::string clsName = "default";
+        std::string clsName;
         if (classNamePtr) {
             const char16_t* wn = (const char16_t*)(uintptr_t)classNamePtr;
             for (const char16_t* p = wn; *p; p++) clsName += (char)(*p & 0x7F);
         }
+        if (clsName.empty()) clsName = "_default_";
         wndclass_procs_[clsName] = wndproc;
         LOGI("RegisterClassW: class='%s' wndproc=0x%08X", clsName.c_str(), wndproc);
         return 0xC001;
@@ -384,7 +385,7 @@ void WinCEApi::registerWindow() {
     L.registerApi("coredll.dll", "CreateWindowExW", [this](uint32_t* a, int n) -> uint32_t {
         uint32_t hwnd = allocHandle();
         // a[1] = lpClassName
-        std::string clsName = "default";
+        std::string clsName;
         if (a[1]) {
             if (a[1] < 0x10000) {
                 clsName = "atom_" + std::to_string(a[1]);
