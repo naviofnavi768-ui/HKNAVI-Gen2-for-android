@@ -53,5 +53,5 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: EUAVN-Navi-debug
-        path: app/build/outputs/apk/debug/*.apk
+        path: app/build/outputs/apk/debug/
         retention-days: 30
