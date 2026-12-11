@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.WinCENav" parent="Theme.AppCompat.Light.NoActionBar" />
+    <style name="Theme.WinCENav.Fullscreen" parent="Theme.WinCENav">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowKeepScreenOn">true</item>
+    </style>
+</resources>
