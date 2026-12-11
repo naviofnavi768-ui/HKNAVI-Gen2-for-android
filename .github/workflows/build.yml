@@ -24,7 +24,7 @@ jobs:
     - name: Setup Android SDK
       uses: android-actions/setup-android@v3
       with:
-        packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;25.2.9519653'
+        packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;25.2.9519653 cmake;3.22.1'
 
     - name: Cache Gradle dependencies
       uses: actions/cache@v4
@@ -49,9 +49,15 @@ jobs:
       env:
         ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/25.2.9519653
 
+    - name: Find APK
+      run: find . -name '*.apk' -type f 2>/dev/null
+
     - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
         name: EUAVN-Navi-debug
-        path: app/build/outputs/apk/debug/
+        path: |
+          app/build/outputs/apk/debug/*.apk
+          app/build/outputs/apk/**/*.apk
+        if-no-files-found: warn
         retention-days: 30
