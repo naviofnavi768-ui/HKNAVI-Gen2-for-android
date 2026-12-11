@@ -1,4 +1,5 @@
 #include "pe_loader.h"
+#include "coredll_ordinals.h"
 #include <android/log.h>
 #include <sys/mman.h>
 #include <cstring>
@@ -485,7 +486,12 @@ const std::unordered_map<uint32_t, std::string>& PELoader::ordinalNames(const st
         if (!f.empty()) break;
     }
     if (f.size() < 0x200) {
-        LOGW("No %s found for ordinal names (put it in DiskA/windows)", dll_lower.c_str());
+        if (dll_lower == "coredll.dll") {
+            for (auto& e : kCoredllOrdinals) out[e.ord] = e.name;
+            LOGI("Using built-in WinCE 6.0 coredll ordinal table (%zu names)", out.size());
+        } else {
+            LOGW("No %s found for ordinal names", dll_lower.c_str());
+        }
         return out;
     }
 
