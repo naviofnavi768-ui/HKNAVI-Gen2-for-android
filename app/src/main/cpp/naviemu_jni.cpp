@@ -191,6 +191,55 @@ static void crash_handler(int sig, siginfo_t* info, void* ctx) {
             return; // continue execution
         }
     }
+
+    // SIGSEGV on low addresses (NULL pointer dereference from stubbed APIs returning 0):
+    // skip the faulting load/store instruction and set destination register to 0.
+    static int g_segv_count = 0;
+    if (sig == SIGSEGV && g_segv_count < MAX_SIGILL_SKIP) {
+        uintptr_t fault = (uintptr_t)info->si_addr;
+        if (fault < 0x10000) {
+            g_segv_count++;
+            auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
+            bool thumb = (mc.arm_cpsr & 0x20) != 0;
+            uint32_t pc = mc.arm_pc;
+            uint8_t* code = (uint8_t*)(uintptr_t)pc;
+
+            if (g_segv_count <= 20) {
+                __android_log_print(ANDROID_LOG_WARN, TAG,
+                    "SIGSEGV #%d at PC=0x%08X fault=0x%X bytes=%02X%02X%02X%02X (skipping)",
+                    g_segv_count, pc, (uint32_t)fault,
+                    code[0], code[1], code[2], code[3]);
+            }
+
+            if (thumb) {
+                uint16_t hw = *(uint16_t*)code;
+                bool is32 = ((hw >> 11) >= 0x1D);
+                if (is32) {
+                    // For LDR.W Rt,[...]: Rt is bits [15:12] of hw2
+                    uint16_t hw2 = *(uint16_t*)(code + 2);
+                    int rt = (hw2 >> 12) & 0xF;
+                    if (rt < 15) (&mc.arm_r0)[rt] = 0;
+                    mc.arm_pc += 4;
+                } else {
+                    // 16-bit LDR Rt,[...]: Rt is bits [2:0]
+                    int rt = hw & 7;
+                    (&mc.arm_r0)[rt] = 0;
+                    mc.arm_pc += 2;
+                }
+            } else {
+                uint32_t insn = *(uint32_t*)code;
+                int rt = (insn >> 12) & 0xF;
+                if (rt < 15) (&mc.arm_r0)[rt] = 0;
+                mc.arm_pc += 4;
+            }
+
+            if (g_segv_count <= 20 || (g_segv_count % 500) == 0) {
+                snprintf(g_status, sizeof(g_status),
+                    "Running (skipped %d null-ptr, %d illegal)", g_segv_count, g_sigill_count);
+            }
+            return;
+        }
+    }
 #endif
 
     const char* signame = (sig == SIGSEGV) ? "SIGSEGV" :
