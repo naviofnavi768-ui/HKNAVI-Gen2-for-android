@@ -4,6 +4,5 @@
     <style name="Theme.WinCENav.Fullscreen" parent="Theme.WinCENav">
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowKeepScreenOn">true</item>
     </style>
 </resources>
