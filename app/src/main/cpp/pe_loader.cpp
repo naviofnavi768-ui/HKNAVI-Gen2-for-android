@@ -12,58 +12,22 @@
 
 static const uint32_t THUNK_POOL_SIZE = 64 * 1024;
 
-// Global dispatch table - accessed from assembly dispatcher
+// Global dispatch table
 static ApiFunction g_dispatch_table[MAX_DISPATCH_SLOTS];
 static const char* g_dispatch_names[MAX_DISPATCH_SLOTS];
 
-// C dispatch function called from ARM Thumb trampoline
+// C dispatch function called from the in-pool ARM Thumb dispatcher
 extern "C" __attribute__((used))
 uint32_t wince_api_dispatch(uint32_t slot, uint32_t* args) {
     if (slot < MAX_DISPATCH_SLOTS && g_dispatch_table[slot]) {
+        LOGI("API call slot %u: %s", slot,
+             g_dispatch_names[slot] ? g_dispatch_names[slot] : "?");
         return g_dispatch_table[slot](args, 8);
     }
     LOGW("Unhandled API slot %u (%s)", slot,
          (slot < MAX_DISPATCH_SLOTS && g_dispatch_names[slot]) ? g_dispatch_names[slot] : "?");
     return 0;
 }
-
-#if defined(__arm__) || defined(__ARM_ARCH)
-// ARM Thumb-2 dispatcher: entered via thunk with R12=slot, R0-R3=API args, LR=return
-// Builds args array on stack and calls wince_api_dispatch(slot, args)
-__attribute__((naked, used))
-static void wince_thumb_dispatcher() {
-    asm volatile(
-        ".thumb\n"
-        ".thumb_func\n"
-        // Save callee-saved regs and LR
-        "push {r4, r5, lr}\n"
-        // Allocate 32 bytes for args[0..7]
-        "sub sp, #32\n"
-        // Store register args
-        "str r0, [sp, #0]\n"
-        "str r1, [sp, #4]\n"
-        "str r2, [sp, #8]\n"
-        "str r3, [sp, #12]\n"
-        // Copy 4 stack args from caller's frame
-        // Stack layout: 32(args) + 12(saved r4,r5,lr) = 44 bytes above original SP
-        "ldr r4, [sp, #44]\n"
-        "str r4, [sp, #16]\n"
-        "ldr r4, [sp, #48]\n"
-        "str r4, [sp, #20]\n"
-        "ldr r4, [sp, #52]\n"
-        "str r4, [sp, #24]\n"
-        "ldr r4, [sp, #56]\n"
-        "str r4, [sp, #28]\n"
-        // Call wince_api_dispatch(slot=r12, args=sp)
-        "mov r0, r12\n"
-        "mov r1, sp\n"
-        "bl wince_api_dispatch\n"
-        // Cleanup and return (result in r0)
-        "add sp, #32\n"
-        "pop {r4, r5, pc}\n"
-    );
-}
-#endif
 
 // Encode Thumb-2 MOVW Rd, #imm16
 static void encode_movw(uint8_t* p, int rd, uint16_t imm16) {
@@ -77,12 +41,100 @@ static void encode_movw(uint8_t* p, int rd, uint16_t imm16) {
     p[2] = hw2 & 0xFF; p[3] = hw2 >> 8;
 }
 
+// Encode Thumb-2 B.W (unconditional branch, ±16MB range)
+static void encode_branch(uint8_t* p, int32_t offset) {
+    uint32_t S = (offset >> 24) & 1;
+    uint32_t I1 = (offset >> 23) & 1;
+    uint32_t I2 = (offset >> 22) & 1;
+    uint32_t imm10 = (offset >> 12) & 0x3FF;
+    uint32_t imm11 = (offset >> 1) & 0x7FF;
+    uint32_t J1 = ((~(I1 ^ S)) & 1);
+    uint32_t J2 = ((~(I2 ^ S)) & 1);
+    uint16_t hw1 = 0xF000 | (S << 10) | imm10;
+    uint16_t hw2 = 0x9000 | (J1 << 13) | (J2 << 11) | imm11;
+    p[0] = hw1 & 0xFF; p[1] = hw1 >> 8;
+    p[2] = hw2 & 0xFF; p[3] = hw2 >> 8;
+}
+
+// Emit 16-bit Thumb instruction
+static void emit16(uint8_t* p, uint16_t insn) {
+    p[0] = insn & 0xFF;
+    p[1] = insn >> 8;
+}
+
 PELoader::PELoader() : thunk_pool_(nullptr), thunk_offset_(0), next_slot_(0) {
     thunk_pool_ = (uint8_t*)mmap(nullptr, THUNK_POOL_SIZE,
         PROT_READ | PROT_WRITE | PROT_EXEC,
         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    if (thunk_pool_ == MAP_FAILED) {
+        LOGE("Failed to mmap thunk pool!");
+        thunk_pool_ = nullptr;
+        return;
+    }
+
     memset(g_dispatch_table, 0, sizeof(g_dispatch_table));
     memset(g_dispatch_names, 0, sizeof(g_dispatch_names));
+
+#if defined(__arm__) || defined(__ARM_ARCH)
+    // Emit the dispatcher at the start of the thunk pool.
+    // This code is called with R12=slot, R0-R3=WinCE API args, LR=return addr.
+    // It builds an args[8] array and calls wince_api_dispatch(slot, args).
+    uint8_t* d = thunk_pool_;
+    int off = 0;
+
+    emit16(d + off, 0xB530); off += 2; // PUSH {R4, R5, LR}
+    emit16(d + off, 0xB088); off += 2; // SUB SP, #32
+    emit16(d + off, 0x9000); off += 2; // STR R0, [SP, #0]
+    emit16(d + off, 0x9101); off += 2; // STR R1, [SP, #4]
+    emit16(d + off, 0x9202); off += 2; // STR R2, [SP, #8]
+    emit16(d + off, 0x9303); off += 2; // STR R3, [SP, #12]
+    // Copy 4 stack args: saved frame is 32 + 12 = 44 above SP
+    emit16(d + off, 0x9C0B); off += 2; // LDR R4, [SP, #44]
+    emit16(d + off, 0x9404); off += 2; // STR R4, [SP, #16]
+    emit16(d + off, 0x9C0C); off += 2; // LDR R4, [SP, #48]
+    emit16(d + off, 0x9405); off += 2; // STR R4, [SP, #20]
+    emit16(d + off, 0x9C0D); off += 2; // LDR R4, [SP, #52]
+    emit16(d + off, 0x9406); off += 2; // STR R4, [SP, #24]
+    emit16(d + off, 0x9C0E); off += 2; // LDR R4, [SP, #56]
+    emit16(d + off, 0x9407); off += 2; // STR R4, [SP, #28]
+    emit16(d + off, 0x4660); off += 2; // MOV R0, R12 (slot)
+    emit16(d + off, 0x4669); off += 2; // MOV R1, SP  (args)
+    // LDR R4, [PC, #N] to load wince_api_dispatch address
+    // This instruction is at offset 'off'. PC = pool + off + 4.
+    // Align(PC, 4) depends on 'off'. Let's compute:
+    // After this instruction: BLX R4 (2 bytes), ADD SP (2 bytes), POP (2 bytes)
+    // Then literal. That's 6 more bytes of code after LDR.
+    // Literal will be at off + 2 + 6 = off + 8 (need alignment)
+    // Let's place: LDR R4, BLX R4, ADD SP, POP {..}, [padding], .word
+    int ldr_off = off;
+    emit16(d + off, 0x0000); off += 2; // placeholder LDR R4, [PC, #N]
+    emit16(d + off, 0x47A0); off += 2; // BLX R4
+    emit16(d + off, 0xB008); off += 2; // ADD SP, #32
+    emit16(d + off, 0xBD30); off += 2; // POP {R4, R5, PC}
+    // Align to 4 bytes for literal
+    if (off & 3) { emit16(d + off, 0xBF00); off += 2; } // NOP if needed
+    int literal_off = off;
+    // Store wince_api_dispatch address
+    uint32_t dispatch_addr = (uint32_t)(uintptr_t)&wince_api_dispatch;
+    memcpy(d + literal_off, &dispatch_addr, 4);
+    off += 4;
+
+    // Now fix up the LDR R4, [PC, #imm] instruction
+    // LDR R4, [PC, #imm8*4]: encoding 0x4C00 | imm8
+    // At ldr_off: PC = pool + ldr_off + 4, Align(PC, 4)
+    uint32_t pc_val = (uint32_t)(uintptr_t)(d + ldr_off + 4);
+    uint32_t pc_aligned = pc_val & ~3u;
+    uint32_t target = (uint32_t)(uintptr_t)(d + literal_off);
+    uint32_t imm_bytes = target - pc_aligned;
+    uint32_t imm8 = imm_bytes / 4;
+    emit16(d + ldr_off, 0x4C00 | (imm8 & 0xFF)); // LDR R4, [PC, #imm8*4]
+
+    LOGI("Dispatcher emitted: %d bytes at %p, literal at +%d (dispatch func=%p)",
+         off, d, literal_off, (void*)dispatch_addr);
+
+    thunk_offset_ = off;
+#endif
 }
 
 PELoader::~PELoader() {
@@ -96,9 +148,6 @@ PELoader::~PELoader() {
     }
 }
 
-// Generate a 12-byte ARM Thumb thunk that:
-// 1. Loads slot index into R12
-// 2. Jumps to the dispatcher (preserving LR for return)
 uint32_t PELoader::generateThunk(int slot) {
 #if defined(__arm__) || defined(__ARM_ARCH)
     // Align to 4 bytes
@@ -106,27 +155,25 @@ uint32_t PELoader::generateThunk(int slot) {
     uint8_t* code = thunk_pool_ + thunk_offset_;
     uint32_t addr = (uint32_t)(uintptr_t)code;
 
-    // MOVW R12, #slot (Thumb-2, 4 bytes)
+    // MOVW R12, #slot (4 bytes, Thumb-2)
     encode_movw(code, 12, (uint16_t)slot);
 
-    // LDR.W PC, [PC, #0] (Thumb-2, 4 bytes)
-    // At offset 4: PC = addr+4+4 = addr+8, Align(addr+8,4) = addr+8
-    // Loads from addr+8+0 = addr+8, which is the literal at offset 8
-    code[4] = 0xDF; code[5] = 0xF8; // F8DF = LDR.W prefix with PC base
-    code[6] = 0x00; code[7] = 0xF0; // F000 = Rt=PC(0xF), imm12=0
+    // B.W to dispatcher at start of pool (4 bytes, Thumb-2)
+    // offset = target - (source + 4)
+    // source = addr + 4 (the B.W instruction address)
+    uint32_t dispatcher_start = (uint32_t)(uintptr_t)thunk_pool_;
+    int32_t branch_offset = (int32_t)(dispatcher_start - (addr + 4 + 4));
+    encode_branch(code + 4, branch_offset);
 
-    // Literal: dispatcher address (with Thumb bit set)
-    uint32_t disp_addr = (uint32_t)(uintptr_t)&wince_thumb_dispatcher;
-    disp_addr |= 1; // ensure Thumb bit
-    memcpy(code + 8, &disp_addr, 4);
+    thunk_offset_ += 8;
 
-    thunk_offset_ += 12;
+    LOGI("Thunk slot %d at %p → dispatcher, branch offset %d", slot, code, branch_offset);
     return addr | 1; // Thumb bit
 #else
-    // Non-ARM: return stub that returns 0
+    thunk_offset_ = (thunk_offset_ + 3) & ~3;
     uint8_t* code = thunk_pool_ + thunk_offset_;
     uint32_t addr = (uint32_t)(uintptr_t)code;
-    code[0] = 0x00; code[1] = 0x00; // placeholder
+    // x86 stub: return 0 (can't execute ARM code)
     thunk_offset_ += 4;
     return addr;
 #endif
@@ -154,14 +201,22 @@ bool PELoader::load(const std::string& path, const std::string& name) {
 
     uint32_t delta = (uint32_t)(uintptr_t)mod.base - mod.image_base;
     if (delta != 0) {
+        LOGI("Applying relocations: delta=0x%08X", delta);
         applyRelocations(mod, delta);
     }
 
     resolveImports(mod);
 
+    // Log entry point info
+    uint8_t* ep = mod.base + mod.entry_point;
+    LOGI("Loaded %s: base=%p size=%u entry=+0x%X (abs=%p)",
+         mod.name.c_str(), mod.base, mod.size, mod.entry_point, ep);
+    LOGI("Entry bytes: %02X %02X %02X %02X %02X %02X %02X %02X",
+         ep[0], ep[1], ep[2], ep[3], ep[4], ep[5], ep[6], ep[7]);
+    LOGI("Thunk pool: %p - %p (used %u bytes, %d slots)",
+         thunk_pool_, thunk_pool_ + THUNK_POOL_SIZE, thunk_offset_, next_slot_);
+
     modules_.push_back(mod);
-    LOGI("Loaded %s at %p, entry=0x%08X, size=%u",
-         mod.name.c_str(), mod.base, mod.entry_point, mod.size);
     return true;
 }
 
@@ -216,10 +271,15 @@ bool PELoader::mapSections(const uint8_t* file_data, size_t file_size, LoadedMod
         return false;
     }
 
+    LOGI("PE Machine=0x%04X, Sections=%d", pe->Machine, pe->NumberOfSections);
+
     auto* opt = (const PE_OPTIONAL_HEADER32*)((uint8_t*)pe + sizeof(PE_FILE_HEADER));
     mod.image_base = opt->ImageBase;
     mod.size = opt->SizeOfImage;
     mod.entry_point = opt->AddressOfEntryPoint;
+
+    LOGI("PE ImageBase=0x%08X, SizeOfImage=0x%X, EntryPoint=0x%X",
+         mod.image_base, mod.size, mod.entry_point);
 
     mod.base = (uint8_t*)mmap(nullptr, mod.size,
         PROT_READ | PROT_WRITE | PROT_EXEC,
@@ -241,7 +301,8 @@ bool PELoader::mapSections(const uint8_t* file_data, size_t file_size, LoadedMod
                    file_data + sec.PointerToRawData,
                    std::min(sec.SizeOfRawData, sec.VirtualSize));
         }
-        LOGI("  Section %.8s: VA=0x%08X Size=0x%X", sec.Name, sec.VirtualAddress, sec.VirtualSize);
+        LOGI("  Section %.8s: VA=0x%08X VSize=0x%X RawSize=0x%X",
+             sec.Name, sec.VirtualAddress, sec.VirtualSize, sec.SizeOfRawData);
     }
 
     return true;
@@ -258,6 +319,7 @@ bool PELoader::resolveImports(LoadedModule& mod) {
     if (dirs[1].VirtualAddress == 0) return true;
 
     auto* imp = (IMPORT_DESCRIPTOR*)(mod.base + dirs[1].VirtualAddress);
+    int resolved = 0, unresolved = 0;
 
     while (imp->Name != 0) {
         const char* dll_name = (const char*)(mod.base + imp->Name);
@@ -281,24 +343,28 @@ bool PELoader::resolveImports(LoadedModule& mod) {
             if (func_name) {
                 addr = resolveApiAddress(dll_name, func_name);
                 if (addr == 0) {
-                    LOGW("  Unresolved: %s!%s → stub(ret 0)", dll_name, func_name);
+                    LOGW("  UNRESOLVED: %s!%s", dll_name, func_name);
+                    unresolved++;
+                } else {
+                    resolved++;
                 }
             } else {
-                LOGW("  Unresolved ordinal: %s!#%u → stub(ret 0)", dll_name, ordinal);
+                LOGW("  UNRESOLVED ordinal: %s!#%u", dll_name, ordinal);
+                unresolved++;
             }
 
             if (addr == 0) {
-                // Fallback: generate stub that returns 0
+                // Stub: return 0
                 thunk_offset_ = (thunk_offset_ + 3) & ~3;
                 addr = (uint32_t)(uintptr_t)(thunk_pool_ + thunk_offset_);
 #if defined(__arm__) || defined(__ARM_ARCH)
                 // ARM Thumb: MOV R0, #0; BX LR
-                thunk_pool_[thunk_offset_++] = 0x00;
-                thunk_pool_[thunk_offset_++] = 0x20;
-                thunk_pool_[thunk_offset_++] = 0x70;
-                thunk_pool_[thunk_offset_++] = 0x47;
+                emit16(thunk_pool_ + thunk_offset_, 0x2000); thunk_offset_ += 2;
+                emit16(thunk_pool_ + thunk_offset_, 0x4770); thunk_offset_ += 2;
+#else
+                thunk_offset_ += 4;
 #endif
-                addr |= 1; // Thumb bit
+                addr |= 1;
             }
 
             *thunk = addr;
@@ -307,6 +373,8 @@ bool PELoader::resolveImports(LoadedModule& mod) {
         }
         imp++;
     }
+
+    LOGI("Import resolution: %d resolved, %d unresolved (stubbed)", resolved, unresolved);
     return true;
 }
 
@@ -322,25 +390,29 @@ bool PELoader::applyRelocations(LoadedModule& mod, uint32_t delta) {
 
     uint8_t* reloc = mod.base + dirs[5].VirtualAddress;
     uint8_t* reloc_end = reloc + dirs[5].Size;
+    int count = 0;
 
     while (reloc < reloc_end) {
         auto* block = (BASE_RELOCATION*)reloc;
         if (block->SizeOfBlock == 0) break;
 
         uint16_t* entries = (uint16_t*)(reloc + sizeof(BASE_RELOCATION));
-        int count = (block->SizeOfBlock - sizeof(BASE_RELOCATION)) / 2;
+        int num = (block->SizeOfBlock - sizeof(BASE_RELOCATION)) / 2;
 
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < num; i++) {
             uint16_t type = entries[i] >> 12;
             uint16_t offset = entries[i] & 0xFFF;
 
             if (type == 3) { // IMAGE_REL_BASED_HIGHLOW
                 uint32_t* target = (uint32_t*)(mod.base + block->VirtualAddress + offset);
                 *target += delta;
+                count++;
             }
         }
         reloc += block->SizeOfBlock;
     }
+
+    LOGI("Applied %d relocations", count);
     return true;
 }
 
@@ -371,14 +443,12 @@ uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& 
 
             int slot = next_slot_++;
             g_dispatch_table[slot] = fit->second;
-            // Store name for debug logging (static string from PE, lives as long as module)
             static std::vector<std::string> name_storage;
             name_storage.push_back(key);
             g_dispatch_names[slot] = name_storage.back().c_str();
 
             uint32_t addr = generateThunk(slot);
             api_thunks_[key] = addr;
-            LOGI("  Resolved: %s → slot %d @ 0x%08X", key.c_str(), slot, addr);
             return addr;
         }
     }
