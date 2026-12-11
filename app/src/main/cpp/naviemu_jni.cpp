@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <setjmp.h>
 #include <unistd.h>
+#include <ucontext.h>
 
 #include "pe_loader.h"
 #include "wince_api.h"
@@ -33,28 +34,181 @@ static bool g_crashed = false;
 static sigjmp_buf g_jmpbuf;
 static volatile sig_atomic_t g_in_emu = 0;
 
-static void crash_handler(int sig, siginfo_t* info, void* ctx) {
-    if (g_in_emu) {
-        const char* signame = (sig == SIGSEGV) ? "SIGSEGV" :
-                              (sig == SIGBUS)  ? "SIGBUS" :
-                              (sig == SIGFPE)  ? "SIGFPE" :
-                              (sig == SIGILL)  ? "SIGILL" : "SIGNAL";
-        __android_log_print(ANDROID_LOG_ERROR, TAG,
-            "Crash: %s at addr=%p", signame, info->si_addr);
+static int g_sigill_count = 0;
+static const int MAX_SIGILL_SKIP = 10000;
 
-        // Format crash info for display
-        snprintf(g_status, sizeof(g_status),
-            "CRASH: %s @ 0x%08X\nFault addr: %p\nCheck logcat for API trace",
-            signame,
-            (unsigned int)(uintptr_t)(info->si_addr),
-            info->si_addr);
-        g_crashed = true;
+#if defined(__arm__) || defined(__ARM_ARCH)
+static bool try_emulate_sigill(ucontext_t* uc) {
+    auto& mc = uc->uc_mcontext;
+    uint32_t pc = mc.arm_pc;
+    bool thumb = (mc.arm_cpsr & 0x20) != 0;
 
-        siglongjmp(g_jmpbuf, sig);
+    uint8_t* code = (uint8_t*)(uintptr_t)pc;
+
+    // Log the faulting instruction bytes
+    __android_log_print(ANDROID_LOG_WARN, TAG,
+        "SIGILL at PC=0x%08X (Thumb=%d) bytes: %02X %02X %02X %02X %02X %02X",
+        pc, thumb, code[0], code[1], code[2], code[3], code[4], code[5]);
+
+    // Log registers for context
+    __android_log_print(ANDROID_LOG_WARN, TAG,
+        "  R0=%08X R1=%08X R2=%08X R3=%08X R4=%08X R5=%08X",
+        mc.arm_r0, mc.arm_r1, mc.arm_r2, mc.arm_r3, mc.arm_r4, mc.arm_r5);
+    __android_log_print(ANDROID_LOG_WARN, TAG,
+        "  R6=%08X R7=%08X R8=%08X R9=%08X R10=%08X FP=%08X IP=%08X SP=%08X LR=%08X",
+        mc.arm_r6, mc.arm_r7, mc.arm_r8, mc.arm_r9, mc.arm_r10,
+        mc.arm_fp, mc.arm_ip, mc.arm_sp, mc.arm_lr);
+
+    if (thumb) {
+        uint16_t hw1 = *(uint16_t*)code;
+
+        // Check if 32-bit Thumb-2 instruction
+        bool is32 = ((hw1 >> 11) >= 0x1D);
+        if (is32) {
+            uint16_t hw2 = *(uint16_t*)(code + 2);
+            uint32_t insn32 = ((uint32_t)hw1 << 16) | hw2;
+
+            // MRC/MCR (coprocessor): Thumb-2 encoding
+            // EE.. or EF.. first halfword
+            if ((hw1 & 0xEF00) == 0xEE00) {
+                uint32_t coproc = (hw2 >> 8) & 0xF;
+                uint32_t opc1 = (hw1 >> 5) & 0x7;  // actually (insn[23:21])
+                uint32_t CRn = hw1 & 0xF;
+                uint32_t Rt = (hw2 >> 12) & 0xF;
+                uint32_t CRm = hw2 & 0xF;
+                uint32_t opc2 = (hw2 >> 5) & 0x7;
+                bool is_mrc = (hw1 & 0x0010) != 0; // bit 20 = L (read)
+
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "  Coprocessor: %s p%d, %d, R%d, c%d, c%d, %d",
+                    is_mrc ? "MRC" : "MCR",
+                    coproc, opc1, Rt, CRn, CRm, opc2);
+
+                if (coproc == 15) {
+                    // Emulate MRC p15 instructions
+                    uint32_t val = 0;
+                    if (CRn == 13 && CRm == 0 && opc2 == 3) {
+                        // Thread ID register (TPIDRURO) - TLS pointer
+                        val = 0;
+                    } else if (CRn == 0 && CRm == 0 && opc1 == 0) {
+                        // Main ID register - return ARMv5TEJ compatible
+                        val = 0x41069265;
+                    } else if (CRn == 1 && CRm == 0 && opc1 == 0) {
+                        // Control register - caches on
+                        val = 0x00001005;
+                    }
+
+                    if (is_mrc && Rt < 15) {
+                        (&mc.arm_r0)[Rt] = val;
+                    }
+                    mc.arm_pc += 4;
+                    return true;
+                }
+            }
+
+            // SVC (supervisor call) in Thumb-2: 0xDF00..0xDFFF (Thumb-1 SVC)
+            // or Thumb-2 form is different
+            // Skip unknown 32-bit instruction
+            __android_log_print(ANDROID_LOG_WARN, TAG,
+                "  Unknown Thumb-2: %04X %04X (32-bit=0x%08X)", hw1, hw2, insn32);
+            mc.arm_pc += 4;
+            return true;
+        } else {
+            // 16-bit Thumb instruction
+            // SVC: 0xDFxx
+            if ((hw1 & 0xFF00) == 0xDF00) {
+                uint8_t svc_num = hw1 & 0xFF;
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "  Thumb SVC #%d - emulating as NOP (R0=0)", svc_num);
+                mc.arm_r0 = 0;
+                mc.arm_pc += 2;
+                return true;
+            }
+
+            // BKPT: 0xBExx
+            if ((hw1 & 0xFF00) == 0xBE00) {
+                __android_log_print(ANDROID_LOG_INFO, TAG, "  BKPT - skipping");
+                mc.arm_pc += 2;
+                return true;
+            }
+
+            // Skip unknown 16-bit
+            __android_log_print(ANDROID_LOG_WARN, TAG,
+                "  Unknown Thumb-1: %04X - skipping", hw1);
+            mc.arm_pc += 2;
+            return true;
+        }
+    } else {
+        // ARM mode (32-bit instructions)
+        uint32_t insn = *(uint32_t*)code;
+
+        // MRC/MCR: condition | 1110 xxxx ....
+        if ((insn & 0x0F000010) == 0x0E000010) {
+            uint32_t coproc = (insn >> 8) & 0xF;
+            uint32_t Rt = (insn >> 12) & 0xF;
+            bool is_mrc = (insn & (1 << 20)) != 0;
+
+            if (coproc == 15 && is_mrc && Rt < 15) {
+                (&mc.arm_r0)[Rt] = 0;
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "  ARM MRC p15 → R%d = 0", Rt);
+            }
+            mc.arm_pc += 4;
+            return true;
+        }
+
+        // SVC: 0x0F......
+        if ((insn & 0x0F000000) == 0x0F000000) {
+            mc.arm_r0 = 0;
+            mc.arm_pc += 4;
+            return true;
+        }
+
+        // Skip unknown ARM instruction
+        __android_log_print(ANDROID_LOG_WARN, TAG,
+            "  Unknown ARM: %08X - skipping", insn);
+        mc.arm_pc += 4;
+        return true;
     }
-    // Not in emulation - re-raise
-    signal(sig, SIG_DFL);
-    raise(sig);
+}
+#endif
+
+static void crash_handler(int sig, siginfo_t* info, void* ctx) {
+    if (!g_in_emu) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+
+#if defined(__arm__) || defined(__ARM_ARCH)
+    if (sig == SIGILL && g_sigill_count < MAX_SIGILL_SKIP) {
+        g_sigill_count++;
+        if (try_emulate_sigill((ucontext_t*)ctx)) {
+            if (g_sigill_count <= 20 || (g_sigill_count % 1000) == 0) {
+                snprintf(g_status, sizeof(g_status),
+                    "Running (emulated %d illegal instructions)", g_sigill_count);
+            }
+            return; // continue execution
+        }
+    }
+#endif
+
+    const char* signame = (sig == SIGSEGV) ? "SIGSEGV" :
+                          (sig == SIGBUS)  ? "SIGBUS" :
+                          (sig == SIGFPE)  ? "SIGFPE" :
+                          (sig == SIGILL)  ? "SIGILL" : "SIGNAL";
+    __android_log_print(ANDROID_LOG_ERROR, TAG,
+        "Fatal crash: %s at addr=%p (sigill_count=%d)",
+        signame, info->si_addr, g_sigill_count);
+
+    snprintf(g_status, sizeof(g_status),
+        "CRASH: %s @ 0x%08X\nFault addr: %p\nIllegal insn emulated: %d\nCheck logcat",
+        signame,
+        (unsigned int)(uintptr_t)(info->si_addr),
+        info->si_addr, g_sigill_count);
+    g_crashed = true;
+
+    siglongjmp(g_jmpbuf, sig);
 }
 
 static void install_crash_handlers() {
