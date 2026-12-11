@@ -6,6 +6,7 @@
 #include <cstring>
 #include <ctime>
 #include <chrono>
+#include <sys/mman.h>
 
 #define TAG "WinCEApi"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
