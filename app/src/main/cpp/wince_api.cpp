@@ -74,10 +74,42 @@ void WinCEApi::registerKernel() {
         return 100;
     });
 
-    L.registerApi("coredll.dll", "CreateThread", [](uint32_t* a, int n) -> uint32_t {
-        LOGI("CreateThread stub: start=0x%08X", a[2]);
-        // TODO: implement actual thread creation with pthread
-        return 0x2000;
+    L.registerApi("coredll.dll", "CreateThread", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0]=lpSA, a[1]=stackSize, a[2]=lpStartAddress, a[3]=lpParameter, a[4]=flags, a[5]=lpThreadId
+        uint32_t startAddr = a[2];
+        uint32_t param = a[3];
+        LOGI("CreateThread: start=0x%08X param=0x%08X", startAddr, param);
+
+        if (!startAddr) return 0;
+
+        struct ThreadArgs {
+            uint32_t startAddr;
+            uint32_t param;
+        };
+        auto* args = new ThreadArgs{startAddr, param};
+
+        pthread_t thread;
+        int ret = pthread_create(&thread, nullptr, [](void* arg) -> void* {
+            auto* ta = (struct ThreadArgs*)arg; // redeclare struct for lambda
+            typedef uint32_t (*ThreadStartFn)(uint32_t);
+            ThreadStartFn fn = (ThreadStartFn)(uintptr_t)ta->startAddr;
+            uint32_t p = ta->param;
+            delete (struct ThreadArgs*)arg;
+            __android_log_print(ANDROID_LOG_INFO, "WinCEApi",
+                "Thread started: fn=0x%08X param=0x%08X", (uint32_t)(uintptr_t)fn, p);
+            fn(p);
+            return nullptr;
+        }, args);
+
+        if (ret != 0) {
+            LOGW("CreateThread: pthread_create failed: %d", ret);
+            delete args;
+            return 0;
+        }
+        pthread_detach(thread);
+        uint32_t handle = allocHandle();
+        if (a[5]) *(uint32_t*)(uintptr_t)a[5] = (uint32_t)thread;
+        return handle;
     });
 
     L.registerApi("coredll.dll", "CreateEventW", [this](uint32_t* a, int n) -> uint32_t {
@@ -332,42 +364,181 @@ void WinCEApi::registerGdi() {
 void WinCEApi::registerWindow() {
     auto& L = loader_;
 
-    L.registerApi("coredll.dll", "RegisterClassW", [](uint32_t* a, int n) -> uint32_t {
+    // RegisterClassW: WNDCLASS* → save WndProc (offset 4) keyed by className (offset 36)
+    L.registerApi("coredll.dll", "RegisterClassW", [this](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        uint32_t* wc = (uint32_t*)(uintptr_t)a[0];
+        uint32_t wndproc = wc[1]; // lpfnWndProc at offset 4
+        uint32_t classNamePtr = wc[9]; // lpszClassName at offset 36
+        std::string clsName = "default";
+        if (classNamePtr) {
+            const char16_t* wn = (const char16_t*)(uintptr_t)classNamePtr;
+            for (const char16_t* p = wn; *p; p++) clsName += (char)(*p & 0x7F);
+        }
+        wndclass_procs_[clsName] = wndproc;
+        LOGI("RegisterClassW: class='%s' wndproc=0x%08X", clsName.c_str(), wndproc);
         return 0xC001;
     });
 
+    // CreateWindowExW: dwExStyle, lpClassName, lpWindowName, dwStyle, x, y, w, h, hParent, hMenu, hInst, lpParam
     L.registerApi("coredll.dll", "CreateWindowExW", [this](uint32_t* a, int n) -> uint32_t {
-        LOGI("CreateWindowExW stub");
-        return allocHandle();
+        uint32_t hwnd = allocHandle();
+        // a[1] = lpClassName
+        std::string clsName = "default";
+        if (a[1]) {
+            if (a[1] < 0x10000) {
+                clsName = "atom_" + std::to_string(a[1]);
+            } else {
+                const char16_t* wn = (const char16_t*)(uintptr_t)a[1];
+                clsName.clear();
+                for (const char16_t* p = wn; *p; p++) clsName += (char)(*p & 0x7F);
+            }
+        }
+        auto it = wndclass_procs_.find(clsName);
+        if (it != wndclass_procs_.end()) {
+            hwnd_procs_[hwnd] = it->second;
+            LOGI("CreateWindowExW: hwnd=0x%X class='%s' wndproc=0x%08X", hwnd, clsName.c_str(), it->second);
+        } else {
+            LOGI("CreateWindowExW: hwnd=0x%X class='%s' (no wndproc found)", hwnd, clsName.c_str());
+        }
+        if (main_hwnd_ == 0) main_hwnd_ = hwnd;
+        return hwnd;
     });
 
     L.registerApi("coredll.dll", "ShowWindow", [](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "UpdateWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "UpdateWindow", [this](uint32_t* a, int n) -> uint32_t {
+        // Queue a WM_PAINT for this window
+        if (a[0]) {
+            std::lock_guard<std::mutex> lock(msg_mutex_);
+            msg_queue_.push_back({a[0], WM_PAINT, 0, 0});
+        }
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetMessageW", [](uint32_t* a, int n) -> uint32_t {
-        usleep(16000); // ~60fps message loop
+    // GetMessageW: fills MSG struct at a[0], filtered by hwnd a[1]
+    // MSG: hwnd(0), message(4), wParam(8), lParam(12), time(16), pt.x(20), pt.y(24)
+    L.registerApi("coredll.dll", "GetMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        if (quit_posted_.load()) return 0; // WM_QUIT
+
+        uint32_t* msg = (uint32_t*)(uintptr_t)a[0];
+        if (!msg) { usleep(16000); return TRUE_VAL; }
+
+        // Check for queued messages
+        {
+            std::lock_guard<std::mutex> lock(msg_mutex_);
+            if (!msg_queue_.empty()) {
+                auto& m = msg_queue_.front();
+                msg[0] = m.hwnd;
+                msg[1] = m.message;
+                msg[2] = m.wParam;
+                msg[3] = m.lParam;
+                msg[4] = (uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+                msg[5] = 0; msg[6] = 0;
+                msg_queue_.erase(msg_queue_.begin());
+                return TRUE_VAL;
+            }
+        }
+
+        // Check timers
+        {
+            std::lock_guard<std::mutex> lock(timer_mutex_);
+            auto now = std::chrono::steady_clock::now();
+            for (auto& t : timers_) {
+                if (now >= t.next_fire) {
+                    msg[0] = t.hwnd;
+                    msg[1] = WM_TIMER;
+                    msg[2] = t.id;
+                    msg[3] = 0;
+                    msg[4] = (uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        now.time_since_epoch()).count());
+                    msg[5] = 0; msg[6] = 0;
+                    t.next_fire = now + std::chrono::milliseconds(t.interval_ms);
+                    return TRUE_VAL;
+                }
+            }
+        }
+
+        // Generate periodic WM_PAINT (~30fps)
+        paint_counter_++;
+        if (paint_counter_ >= 2) {
+            paint_counter_ = 0;
+            uint32_t hwnd = main_hwnd_ ? main_hwnd_ : 0x1000;
+            msg[0] = hwnd;
+            msg[1] = WM_PAINT;
+            msg[2] = 0;
+            msg[3] = 0;
+            msg[4] = (uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+            msg[5] = 0; msg[6] = 0;
+            usleep(16000);
+            return TRUE_VAL;
+        }
+
+        // Sleep and return a null message (WM_NULL = 0)
+        usleep(16000);
+        msg[0] = main_hwnd_ ? main_hwnd_ : 0x1000;
+        msg[1] = 0; // WM_NULL
+        msg[2] = 0;
+        msg[3] = 0;
+        msg[4] = (uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        msg[5] = 0; msg[6] = 0;
         return TRUE_VAL;
+    });
+
+    L.registerApi("coredll.dll", "PeekMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0]=lpMsg, a[1]=hwnd, a[2]=wMsgFilterMin, a[3]=wMsgFilterMax, a[4]=wRemoveMsg
+        uint32_t* msg = (uint32_t*)(uintptr_t)a[0];
+        if (!msg) return 0;
+        std::lock_guard<std::mutex> lock(msg_mutex_);
+        if (!msg_queue_.empty()) {
+            auto& m = msg_queue_.front();
+            msg[0] = m.hwnd; msg[1] = m.message; msg[2] = m.wParam; msg[3] = m.lParam;
+            msg[4] = 0; msg[5] = 0; msg[6] = 0;
+            if (a[4] & 1) msg_queue_.erase(msg_queue_.begin()); // PM_REMOVE
+            return TRUE_VAL;
+        }
+        return 0;
     });
 
     L.registerApi("coredll.dll", "TranslateMessage", [](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "DispatchMessageW", [](uint32_t* a, int n) -> uint32_t {
+    // DispatchMessageW: call WndProc(hwnd, msg, wParam, lParam) directly
+    L.registerApi("coredll.dll", "DispatchMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        uint32_t* msg = (uint32_t*)(uintptr_t)a[0];
+        uint32_t hwnd = msg[0];
+        uint32_t message = msg[1];
+        uint32_t wParam = msg[2];
+        uint32_t lParam = msg[3];
+
+        auto it = hwnd_procs_.find(hwnd);
+        if (it != hwnd_procs_.end() && it->second) {
+            WndProcFn proc = (WndProcFn)(uintptr_t)it->second;
+            return proc(hwnd, message, wParam, lParam);
+        }
         return 0;
     });
 
-    L.registerApi("coredll.dll", "PostMessageW", [](uint32_t* a, int n) -> uint32_t {
-        LOGI("PostMessageW: hwnd=0x%X msg=0x%X", a[0], a[1]);
+    L.registerApi("coredll.dll", "PostMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        std::lock_guard<std::mutex> lock(msg_mutex_);
+        msg_queue_.push_back({a[0], a[1], a[2], a[3]});
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SendMessageW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SendMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        // Synchronous: call WndProc directly
+        auto it = hwnd_procs_.find(a[0]);
+        if (it != hwnd_procs_.end() && it->second) {
+            WndProcFn proc = (WndProcFn)(uintptr_t)it->second;
+            return proc(a[0], a[1], a[2], a[3]);
+        }
         return 0;
     });
 
@@ -375,12 +546,37 @@ void WinCEApi::registerWindow() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "SetTimer", [](uint32_t* a, int n) -> uint32_t {
-        LOGI("SetTimer: hwnd=0x%X id=%u ms=%u", a[0], a[1], a[2]);
-        return a[1];
+    L.registerApi("coredll.dll", "PostQuitMessage", [this](uint32_t* a, int n) -> uint32_t {
+        quit_posted_.store(true);
+        return 0;
     });
 
-    L.registerApi("coredll.dll", "KillTimer", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetTimer", [this](uint32_t* a, int n) -> uint32_t {
+        uint32_t hwnd = a[0], id = a[1], ms = a[2];
+        LOGI("SetTimer: hwnd=0x%X id=%u ms=%u", hwnd, id, ms);
+        if (ms < 10) ms = 10;
+        std::lock_guard<std::mutex> lock(timer_mutex_);
+        // Replace existing timer with same hwnd+id
+        for (auto& t : timers_) {
+            if (t.hwnd == hwnd && t.id == id) {
+                t.interval_ms = ms;
+                t.next_fire = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+                return id ? id : 1;
+            }
+        }
+        timers_.push_back({hwnd, id, ms,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(ms)});
+        return id ? id : 1;
+    });
+
+    L.registerApi("coredll.dll", "KillTimer", [this](uint32_t* a, int n) -> uint32_t {
+        std::lock_guard<std::mutex> lock(timer_mutex_);
+        for (auto it = timers_.begin(); it != timers_.end(); ++it) {
+            if (it->hwnd == a[0] && it->id == a[1]) {
+                timers_.erase(it);
+                return TRUE_VAL;
+            }
+        }
         return TRUE_VAL;
     });
 }
@@ -892,15 +1088,6 @@ void WinCEApi::registerMisc() {
     });
 
     L.registerApi("coredll.dll", "DestroyWindow", [](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "SetTimer", [this](uint32_t* a, int n) -> uint32_t {
-        LOGI("SetTimer hwnd=0x%X id=%u ms=%u", a[0], a[1], a[2]);
-        return a[1] ? a[1] : 1;
-    });
-
-    L.registerApi("coredll.dll", "KillTimer", [](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
