@@ -102,6 +102,8 @@ struct LoadedModule {
     bool is_dll;
 };
 
+static const int MAX_DISPATCH_SLOTS = 512;
+
 class PELoader {
 public:
     PELoader();
@@ -120,10 +122,13 @@ private:
     bool resolveImports(LoadedModule& mod);
     bool applyRelocations(LoadedModule& mod, uint32_t delta);
     uint32_t resolveApiAddress(const std::string& dll, const std::string& func);
+    uint32_t generateThunk(int slot);
 
     std::vector<LoadedModule> modules_;
     std::unordered_map<std::string, std::unordered_map<std::string, ApiFunction>> api_handlers_;
     std::unordered_map<std::string, uint32_t> api_thunks_;
     uint8_t* thunk_pool_;
     uint32_t thunk_offset_;
+
+    int next_slot_;
 };

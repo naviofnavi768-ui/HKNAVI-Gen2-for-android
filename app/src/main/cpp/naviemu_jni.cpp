@@ -3,6 +3,9 @@
 #include <android/native_window_jni.h>
 #include <string>
 #include <thread>
+#include <signal.h>
+#include <setjmp.h>
+#include <unistd.h>
 
 #include "pe_loader.h"
 #include "wince_api.h"
@@ -22,63 +25,102 @@ static GLBridge* g_gl = nullptr;
 static std::thread g_emu_thread;
 static bool g_running = false;
 
+// Status message shown on screen
+static char g_status[512] = "";
+static bool g_crashed = false;
+
+// Crash recovery
+static sigjmp_buf g_jmpbuf;
+static volatile sig_atomic_t g_in_emu = 0;
+
+static void crash_handler(int sig, siginfo_t* info, void* ctx) {
+    if (g_in_emu) {
+        const char* signame = (sig == SIGSEGV) ? "SIGSEGV" :
+                              (sig == SIGBUS)  ? "SIGBUS" :
+                              (sig == SIGFPE)  ? "SIGFPE" :
+                              (sig == SIGILL)  ? "SIGILL" : "SIGNAL";
+        __android_log_print(ANDROID_LOG_ERROR, TAG,
+            "Crash: %s at addr=%p", signame, info->si_addr);
+
+        // Format crash info for display
+        snprintf(g_status, sizeof(g_status),
+            "CRASH: %s @ 0x%08X\nFault addr: %p\nCheck logcat for API trace",
+            signame,
+            (unsigned int)(uintptr_t)(info->si_addr),
+            info->si_addr);
+        g_crashed = true;
+
+        siglongjmp(g_jmpbuf, sig);
+    }
+    // Not in emulation - re-raise
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void install_crash_handlers() {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
+}
+
 static void emuThread(std::string exe_path) {
     LOGI("Emulation thread started: %s", exe_path.c_str());
+    snprintf(g_status, sizeof(g_status), "Loading: %s", exe_path.c_str());
 
     if (!g_loader->load(exe_path, "main.exe")) {
         LOGE("Failed to load PE: %s", exe_path.c_str());
+        snprintf(g_status, sizeof(g_status), "FAILED: Cannot load %s", exe_path.c_str());
+        while (g_running) usleep(100000);
         return;
     }
 
     uint32_t entry = g_loader->getEntryPoint();
     LOGI("Entry point: 0x%08X", entry);
 
-    // The entry point is an ARM Thumb function.
-    // On Android ARM, we can potentially call it directly since both
-    // the host and guest are ARM. The PE was loaded with PROT_EXEC.
-    // However, WinCE uses different calling conventions and OS structures.
-    //
-    // For now, we set up a simple execution environment.
-    // Full execution requires either:
-    // 1. Direct ARM execution with API thunks (best performance)
-    // 2. Unicorn/Dynarmic emulation (most compatible)
-    //
-    // This framework provides the API layer; the execution engine
-    // can be swapped in.
-
+#if defined(__arm__) || defined(__ARM_ARCH)
+    // Direct ARM-on-ARM execution
+    // WinCE WinMain: int WinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     typedef int (*WinMainFunc)(void* hInstance, void* hPrevInstance,
-                                char* lpCmdLine, int nCmdShow);
-
-    // Attempt direct execution (ARM-on-ARM)
-    // This works because Android ARM can execute WinCE ARM code
-    // as long as all API calls are properly intercepted.
-    LOGI("Attempting direct ARM execution...");
-
-    // Note: Direct execution requires that all imported functions
-    // are properly resolved to our stubs. The PE loader already
-    // patches the IAT (Import Address Table) with our function pointers.
+                                void* lpCmdLine, int nCmdShow);
 
     auto entry_func = (WinMainFunc)(uintptr_t)entry;
-
-    // Set up minimal WinCE environment
-    // hInstance = image base, lpCmdLine = empty, nCmdShow = SW_SHOW(5)
     void* hInstance = (void*)g_loader->getImageBase();
 
-    LOGI("Calling WinMain at 0x%08X with hInstance=%p", entry, hInstance);
+    // Empty wide string for lpCmdLine
+    static char16_t empty_cmdline[] = {0};
 
-    // This is where execution begins
-    // In a real implementation, this would be wrapped with signal handlers
-    // to catch any crashes from unimplemented APIs
-    // int result = entry_func(hInstance, nullptr, (char*)"", 5);
-    // LOGI("WinMain returned: %d", result);
+    snprintf(g_status, sizeof(g_status), "Running: entry=0x%08X", entry);
+    LOGI("Calling WinMain at 0x%08X hInstance=%p", entry, hInstance);
 
-    LOGI("Emulation engine ready. Waiting for execution backend.");
-    LOGI("To enable direct execution, the PE's ARM code must run");
-    LOGI("with all COREDLL imports resolved to native handlers.");
+    install_crash_handlers();
 
-    // Keep thread alive for GPS/rendering
+    g_in_emu = 1;
+    int jmpval = sigsetjmp(g_jmpbuf, 1);
+    if (jmpval == 0) {
+        int result = entry_func(hInstance, nullptr, (void*)empty_cmdline, 5);
+        LOGI("WinMain returned: %d", result);
+        snprintf(g_status, sizeof(g_status), "WinMain returned %d", result);
+    } else {
+        LOGE("Recovered from crash (signal %d)", jmpval);
+    }
+    g_in_emu = 0;
+#else
+    snprintf(g_status, sizeof(g_status),
+        "ARM execution not available on this architecture.\n"
+        "This app requires an ARM (armeabi-v7a) device.");
+    LOGE("Not ARM - cannot execute WinCE binary directly");
+#endif
+
+    // Keep thread alive so GPS/rendering continues
     while (g_running) {
-        usleep(16000); // 60fps
+        usleep(100000);
     }
 }
 
@@ -96,7 +138,6 @@ Java_com_euavn_naviemu_NaviEngine_nativeInit(JNIEnv* env, jobject thiz,
     g_vfs = new VirtualFS();
     g_vfs->setRoot(data_dir);
 
-    // Set up WinCE filesystem mounts matching speednavi.ini
     g_vfs->addMount("\\DiskA", data_dir + "/DiskA");
     g_vfs->addMount("\\DiskA2", data_dir + "/DiskA2");
     g_vfs->addMount("\\DiskA3", data_dir + "/DiskA3");
@@ -123,6 +164,8 @@ Java_com_euavn_naviemu_NaviEngine_nativeStart(JNIEnv* env, jobject thiz,
     env->ReleaseStringUTFChars(exePath, path);
 
     g_running = true;
+    g_crashed = false;
+    g_status[0] = 0;
     g_emu_thread = std::thread(emuThread, exe);
     g_emu_thread.detach();
 }
@@ -146,14 +189,12 @@ Java_com_euavn_naviemu_NaviEngine_nativeUpdateGps(JNIEnv* env, jobject thiz,
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeTouchEvent(JNIEnv* env, jobject thiz,
     jint action, jfloat x, jfloat y) {
-    // Convert Android touch to WinCE WM_LBUTTONDOWN/UP/MOUSEMOVE
     LOGI("Touch: action=%d x=%.0f y=%.0f", action, x, y);
 }
 
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeButtonEvent(JNIEnv* env, jobject thiz,
     jint buttonId) {
-    // Send WinCE button message (현위치=0x10015, 목적지=0x10016, 내비메뉴=0x10017)
     LOGI("Button: id=0x%X", buttonId);
 }
 
@@ -171,6 +212,16 @@ Java_com_euavn_naviemu_NaviEngine_nativeGLRender(JNIEnv* env, jobject thiz) {
         g_gl->beginFrame();
         g_gl->endFrame();
     }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_euavn_naviemu_NaviEngine_nativeGetStatus(JNIEnv* env, jobject thiz) {
+    return env->NewStringUTF(g_status);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_euavn_naviemu_NaviEngine_nativeHasCrashed(JNIEnv* env, jobject thiz) {
+    return g_crashed ? JNI_TRUE : JNI_FALSE;
 }
 
 } // extern "C"

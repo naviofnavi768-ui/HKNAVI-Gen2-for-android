@@ -21,6 +21,8 @@ import android.widget.TextView;
 import androidx.core.app.ActivityCompat;
 
 import java.io.File;
+import java.util.Timer;
+import java.util.TimerTask;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -34,6 +36,7 @@ public class MainActivity extends Activity implements LocationListener {
     private LocationManager locationManager;
     private String dataPath;
     private int satelliteCount = 0;
+    private Timer statusTimer;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -155,9 +158,23 @@ public class MainActivity extends Activity implements LocationListener {
         if (exePath != null) {
             statusText.setText("Starting: " + exePath);
             NaviEngine.nativeStart(exePath);
+            startStatusPolling();
         } else {
             statusText.setText("Put navi files in: " + dataPath + "/DiskA/");
         }
+    }
+
+    private void startStatusPolling() {
+        statusTimer = new Timer();
+        statusTimer.scheduleAtFixedRate(new TimerTask() {
+            @Override
+            public void run() {
+                String status = NaviEngine.nativeGetStatus();
+                if (status != null && !status.isEmpty()) {
+                    runOnUiThread(() -> statusText.setText(status));
+                }
+            }
+        }, 500, 500);
     }
 
     private String findNaviExe() {
@@ -248,6 +265,7 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (statusTimer != null) statusTimer.cancel();
         NaviEngine.nativeStop();
     }
 
