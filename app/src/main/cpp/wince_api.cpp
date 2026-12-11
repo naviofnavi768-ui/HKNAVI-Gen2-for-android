@@ -549,8 +549,11 @@ void WinCEApi::registerMisc() {
     L.registerApi("coredll.dll", "DeleteFileW", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         const char16_t* wpath = (const char16_t*)(uintptr_t)a[0];
-        std::string p = vfs_.resolve(wpath);
-        return (remove(p.c_str()) == 0) ? TRUE_VAL : 0;
+        // Convert char16_t to narrow string for VFS
+        std::string narrow;
+        for (const char16_t* p = wpath; *p; p++) narrow += (char)(*p & 0x7F);
+        std::string resolved = vfs_.resolve(narrow);
+        return (remove(resolved.c_str()) == 0) ? TRUE_VAL : 0;
     });
 
     L.registerApi("coredll.dll", "CopyFileW", [this](uint32_t* a, int n) -> uint32_t {
