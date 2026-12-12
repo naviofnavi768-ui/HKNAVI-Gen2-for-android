@@ -35,7 +35,7 @@ static sigjmp_buf g_jmpbuf;
 static volatile sig_atomic_t g_in_emu = 0;
 
 static int g_sigill_count = 0;
-static const int MAX_SIGILL_SKIP = 10000;
+static const int MAX_SIGILL_SKIP = 500000;
 
 #if defined(__arm__) || defined(__ARM_ARCH)
 static bool try_emulate_sigill(ucontext_t* uc) {
