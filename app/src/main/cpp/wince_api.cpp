@@ -1222,4 +1222,441 @@ void WinCEApi::registerMisc() {
     L.registerApi("ws2.dll", "inet_addr", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "htons", [](uint32_t* a, int n) -> uint32_t { return ((a[0]&0xFF)<<8)|((a[0]>>8)&0xFF); });
     L.registerApi("ws2.dll", "ntohs", [](uint32_t* a, int n) -> uint32_t { return ((a[0]&0xFF)<<8)|((a[0]>>8)&0xFF); });
+
+    // --- C Runtime Library functions (imported by name from COREDLL.dll) ---
+
+    L.registerApi("coredll.dll", "malloc", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)(uintptr_t)malloc(a[0]);
+    });
+    L.registerApi("coredll.dll", "free", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) free((void*)(uintptr_t)a[0]);
+        return 0;
+    });
+    L.registerApi("coredll.dll", "realloc", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)(uintptr_t)realloc((void*)(uintptr_t)a[0], a[1]);
+    });
+    L.registerApi("coredll.dll", "calloc", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)(uintptr_t)calloc(a[0], a[1]);
+    });
+    // operator new (??2@YAPAXI@Z)
+    L.registerApi("coredll.dll", "??2@YAPAXI@Z", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)(uintptr_t)malloc(a[0]);
+    });
+    // operator delete (??3@YAXPAX@Z)
+    L.registerApi("coredll.dll", "??3@YAXPAX@Z", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) free((void*)(uintptr_t)a[0]);
+        return 0;
+    });
+    L.registerApi("coredll.dll", "memcpy", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) memcpy((void*)(uintptr_t)a[0], (void*)(uintptr_t)a[1], a[2]);
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "memset", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) memset((void*)(uintptr_t)a[0], a[1], a[2]);
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "memmove", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) memmove((void*)(uintptr_t)a[0], (void*)(uintptr_t)a[1], a[2]);
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "memcmp", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        return (uint32_t)memcmp((void*)(uintptr_t)a[0], (void*)(uintptr_t)a[1], a[2]);
+    });
+    L.registerApi("coredll.dll", "strlen", [](uint32_t* a, int n) -> uint32_t {
+        return a[0] ? (uint32_t)strlen((const char*)(uintptr_t)a[0]) : 0;
+    });
+    L.registerApi("coredll.dll", "strcpy", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) strcpy((char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1]);
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "strncpy", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) strncpy((char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1], a[2]);
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "strcat", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) strcat((char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1]);
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "strcmp", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        return (uint32_t)strcmp((const char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1]);
+    });
+    L.registerApi("coredll.dll", "strncmp", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        return (uint32_t)strncmp((const char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1], a[2]);
+    });
+    L.registerApi("coredll.dll", "strchr", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        return (uint32_t)(uintptr_t)strchr((const char*)(uintptr_t)a[0], a[1]);
+    });
+    L.registerApi("coredll.dll", "strrchr", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        return (uint32_t)(uintptr_t)strrchr((const char*)(uintptr_t)a[0], a[1]);
+    });
+    L.registerApi("coredll.dll", "strstr", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        return (uint32_t)(uintptr_t)strstr((const char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1]);
+    });
+    L.registerApi("coredll.dll", "strtok", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)(uintptr_t)strtok((char*)(uintptr_t)a[0], (const char*)(uintptr_t)a[1]);
+    });
+    L.registerApi("coredll.dll", "strtol", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)strtol((const char*)(uintptr_t)a[0], (char**)(uintptr_t)a[1], a[2]);
+    });
+    L.registerApi("coredll.dll", "atoi", [](uint32_t* a, int n) -> uint32_t {
+        return a[0] ? (uint32_t)atoi((const char*)(uintptr_t)a[0]) : 0;
+    });
+    L.registerApi("coredll.dll", "atol", [](uint32_t* a, int n) -> uint32_t {
+        return a[0] ? (uint32_t)atol((const char*)(uintptr_t)a[0]) : 0;
+    });
+
+    // Wide string functions
+    L.registerApi("coredll.dll", "wcslen", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        const char16_t* s = (const char16_t*)(uintptr_t)a[0];
+        uint32_t len = 0;
+        while (s[len]) len++;
+        return len;
+    });
+    L.registerApi("coredll.dll", "wcscpy", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) {
+            char16_t* d = (char16_t*)(uintptr_t)a[0];
+            const char16_t* s = (const char16_t*)(uintptr_t)a[1];
+            while (*s) *d++ = *s++;
+            *d = 0;
+        }
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "wcsncpy", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) {
+            char16_t* d = (char16_t*)(uintptr_t)a[0];
+            const char16_t* s = (const char16_t*)(uintptr_t)a[1];
+            uint32_t cnt = a[2];
+            for (uint32_t i = 0; i < cnt; i++) {
+                d[i] = *s ? *s++ : 0;
+            }
+        }
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "wcsncpy_s", [](uint32_t* a, int n) -> uint32_t {
+        // a[0]=dst, a[1]=dstSize, a[2]=src, a[3]=count
+        if (a[0] && a[2]) {
+            char16_t* d = (char16_t*)(uintptr_t)a[0];
+            const char16_t* s = (const char16_t*)(uintptr_t)a[2];
+            uint32_t cnt = a[3] < a[1] ? a[3] : a[1] - 1;
+            for (uint32_t i = 0; i < cnt && *s; i++) d[i] = *s++;
+            d[cnt] = 0;
+        }
+        return 0;
+    });
+    L.registerApi("coredll.dll", "wcscat", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0] && a[1]) {
+            char16_t* d = (char16_t*)(uintptr_t)a[0];
+            while (*d) d++;
+            const char16_t* s = (const char16_t*)(uintptr_t)a[1];
+            while (*s) *d++ = *s++;
+            *d = 0;
+        }
+        return a[0];
+    });
+    L.registerApi("coredll.dll", "wcscmp", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        const char16_t* s1 = (const char16_t*)(uintptr_t)a[0];
+        const char16_t* s2 = (const char16_t*)(uintptr_t)a[1];
+        while (*s1 && *s1 == *s2) { s1++; s2++; }
+        return (uint32_t)((int32_t)*s1 - (int32_t)*s2);
+    });
+    L.registerApi("coredll.dll", "_wcsicmp", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        const char16_t* s1 = (const char16_t*)(uintptr_t)a[0];
+        const char16_t* s2 = (const char16_t*)(uintptr_t)a[1];
+        while (*s1 && ((*s1 | 0x20) == (*s2 | 0x20))) { s1++; s2++; }
+        return (uint32_t)((int32_t)(*s1 | 0x20) - (int32_t)(*s2 | 0x20));
+    });
+    L.registerApi("coredll.dll", "wcsstr", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        const char16_t* h = (const char16_t*)(uintptr_t)a[0];
+        const char16_t* needle = (const char16_t*)(uintptr_t)a[1];
+        if (!*needle) return a[0];
+        for (; *h; h++) {
+            const char16_t* p = h, *q = needle;
+            while (*p && *q && *p == *q) { p++; q++; }
+            if (!*q) return (uint32_t)(uintptr_t)h;
+        }
+        return 0;
+    });
+    L.registerApi("coredll.dll", "wcschr", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        const char16_t* s = (const char16_t*)(uintptr_t)a[0];
+        char16_t c = (char16_t)a[1];
+        while (*s) { if (*s == c) return (uint32_t)(uintptr_t)s; s++; }
+        return (c == 0) ? (uint32_t)(uintptr_t)s : 0;
+    });
+    L.registerApi("coredll.dll", "wcsrchr", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        const char16_t* s = (const char16_t*)(uintptr_t)a[0];
+        const char16_t* last = nullptr;
+        char16_t c = (char16_t)a[1];
+        while (*s) { if (*s == c) last = s; s++; }
+        if (c == 0) return (uint32_t)(uintptr_t)s;
+        return (uint32_t)(uintptr_t)last;
+    });
+    L.registerApi("coredll.dll", "_wtol", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        const char16_t* s = (const char16_t*)(uintptr_t)a[0];
+        int32_t val = 0, sign = 1;
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s == '-') { sign = -1; s++; } else if (*s == '+') s++;
+        while (*s >= '0' && *s <= '9') { val = val * 10 + (*s - '0'); s++; }
+        return (uint32_t)(val * sign);
+    });
+    L.registerApi("coredll.dll", "_wtoi", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        const char16_t* s = (const char16_t*)(uintptr_t)a[0];
+        int32_t val = 0, sign = 1;
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s == '-') { sign = -1; s++; } else if (*s == '+') s++;
+        while (*s >= '0' && *s <= '9') { val = val * 10 + (*s - '0'); s++; }
+        return (uint32_t)(val * sign);
+    });
+    L.registerApi("coredll.dll", "mbstowcs", [](uint32_t* a, int n) -> uint32_t {
+        // a[0]=dst, a[1]=src, a[2]=count
+        if (!a[1]) return 0;
+        const char* s = (const char*)(uintptr_t)a[1];
+        char16_t* d = (char16_t*)(uintptr_t)a[0];
+        uint32_t i = 0, cnt = a[2];
+        if (!d) { while (s[i]) i++; return i; }
+        for (; i < cnt && s[i]; i++) d[i] = (uint8_t)s[i];
+        if (i < cnt) d[i] = 0;
+        return i;
+    });
+    L.registerApi("coredll.dll", "wcstombs", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[1]) return 0;
+        const char16_t* s = (const char16_t*)(uintptr_t)a[1];
+        char* d = (char*)(uintptr_t)a[0];
+        uint32_t i = 0, cnt = a[2];
+        if (!d) { while (s[i]) i++; return i; }
+        for (; i < cnt && s[i]; i++) d[i] = (char)(s[i] & 0xFF);
+        if (i < cnt) d[i] = 0;
+        return i;
+    });
+    L.registerApi("coredll.dll", "towlower", [](uint32_t* a, int n) -> uint32_t {
+        char16_t c = (char16_t)a[0];
+        return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+    });
+    L.registerApi("coredll.dll", "towupper", [](uint32_t* a, int n) -> uint32_t {
+        char16_t c = (char16_t)a[0];
+        return (c >= 'a' && c <= 'z') ? c - 32 : c;
+    });
+    L.registerApi("coredll.dll", "iswdigit", [](uint32_t* a, int n) -> uint32_t {
+        return (a[0] >= '0' && a[0] <= '9') ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "iswspace", [](uint32_t* a, int n) -> uint32_t {
+        char16_t c = (char16_t)a[0];
+        return (c == ' ' || c == '\t' || c == '\n' || c == '\r') ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "iswalpha", [](uint32_t* a, int n) -> uint32_t {
+        char16_t c = (char16_t)a[0];
+        return ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) ? 1 : 0;
+    });
+
+    // sprintf / printf family
+    L.registerApi("coredll.dll", "sprintf", [](uint32_t* a, int n) -> uint32_t {
+        // Can't forward varargs through thunk; write empty string
+        if (a[0]) *(char*)(uintptr_t)a[0] = 0;
+        return 0;
+    });
+    L.registerApi("coredll.dll", "vsprintf", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) *(char*)(uintptr_t)a[0] = 0;
+        return 0;
+    });
+    L.registerApi("coredll.dll", "swprintf", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) *(char16_t*)(uintptr_t)a[0] = 0;
+        return 0;
+    });
+    L.registerApi("coredll.dll", "swprintf_s", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) *(char16_t*)(uintptr_t)a[0] = 0;
+        return 0;
+    });
+    L.registerApi("coredll.dll", "vswprintf", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) *(char16_t*)(uintptr_t)a[0] = 0;
+        return 0;
+    });
+    L.registerApi("coredll.dll", "sscanf", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+
+    // File I/O (C runtime)
+    L.registerApi("coredll.dll", "fopen", [this](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        const char* path = (const char*)(uintptr_t)a[0];
+        const char* mode = (const char*)(uintptr_t)a[1];
+        std::string resolved = vfs_.resolve(path);
+        FILE* f = fopen(resolved.c_str(), mode);
+        LOGI("fopen('%s' → '%s', '%s') = %p", path, resolved.c_str(), mode, f);
+        return (uint32_t)(uintptr_t)f;
+    });
+    L.registerApi("coredll.dll", "fopen_s", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0]=pFile, a[1]=filename, a[2]=mode
+        if (!a[0]) return 22; // EINVAL
+        *(uint32_t*)(uintptr_t)a[0] = 0;
+        if (!a[1] || !a[2]) return 22;
+        const char* path = (const char*)(uintptr_t)a[1];
+        const char* mode = (const char*)(uintptr_t)a[2];
+        std::string resolved = vfs_.resolve(path);
+        FILE* f = fopen(resolved.c_str(), mode);
+        if (f) {
+            *(uint32_t*)(uintptr_t)a[0] = (uint32_t)(uintptr_t)f;
+            return 0;
+        }
+        return 2; // ENOENT
+    });
+    L.registerApi("coredll.dll", "_wfopen", [this](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        const char16_t* wpath = (const char16_t*)(uintptr_t)a[0];
+        const char16_t* wmode = (const char16_t*)(uintptr_t)a[1];
+        std::string path, mode;
+        for (const char16_t* p = wpath; *p; p++) path += (char)(*p & 0x7F);
+        for (const char16_t* p = wmode; *p; p++) mode += (char)(*p & 0x7F);
+        std::string resolved = vfs_.resolve(path);
+        FILE* f = fopen(resolved.c_str(), mode.c_str());
+        return (uint32_t)(uintptr_t)f;
+    });
+    L.registerApi("coredll.dll", "fclose", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) return fclose((FILE*)(uintptr_t)a[0]);
+        return -1;
+    });
+    L.registerApi("coredll.dll", "fread", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[3]) return 0;
+        return (uint32_t)fread((void*)(uintptr_t)a[0], a[1], a[2], (FILE*)(uintptr_t)a[3]);
+    });
+    L.registerApi("coredll.dll", "fwrite", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[3]) return 0;
+        return (uint32_t)fwrite((void*)(uintptr_t)a[0], a[1], a[2], (FILE*)(uintptr_t)a[3]);
+    });
+    L.registerApi("coredll.dll", "fseek", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return -1;
+        return (uint32_t)fseek((FILE*)(uintptr_t)a[0], (long)a[1], a[2]);
+    });
+    L.registerApi("coredll.dll", "ftell", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return (uint32_t)-1;
+        return (uint32_t)ftell((FILE*)(uintptr_t)a[0]);
+    });
+    L.registerApi("coredll.dll", "fflush", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) return fflush((FILE*)(uintptr_t)a[0]);
+        return 0;
+    });
+    L.registerApi("coredll.dll", "feof", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 1;
+        return feof((FILE*)(uintptr_t)a[0]) ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "fgets", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[2]) return 0;
+        char* r = fgets((char*)(uintptr_t)a[0], a[1], (FILE*)(uintptr_t)a[2]);
+        return (uint32_t)(uintptr_t)r;
+    });
+
+    // Misc CRT
+    L.registerApi("coredll.dll", "abs", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)abs((int32_t)a[0]);
+    });
+    L.registerApi("coredll.dll", "rand", [](uint32_t* a, int n) -> uint32_t {
+        return (uint32_t)rand();
+    });
+    L.registerApi("coredll.dll", "srand", [](uint32_t* a, int n) -> uint32_t {
+        srand(a[0]); return 0;
+    });
+    L.registerApi("coredll.dll", "time", [](uint32_t* a, int n) -> uint32_t {
+        time_t t = time(nullptr);
+        if (a[0]) *(uint32_t*)(uintptr_t)a[0] = (uint32_t)t;
+        return (uint32_t)t;
+    });
+    L.registerApi("coredll.dll", "NKDbgPrintfW", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+    L.registerApi("coredll.dll", "__GetUserKData", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+
+    // Memory mapping stubs
+    L.registerApi("coredll.dll", "CreateFileMappingW", [this](uint32_t* a, int n) -> uint32_t {
+        return allocHandle();
+    });
+    L.registerApi("coredll.dll", "MapViewOfFile", [](uint32_t* a, int n) -> uint32_t {
+        // a[0]=hMap, a[1]=access, a[2]=offsetHi, a[3]=offsetLo, a[4]=numBytes
+        uint32_t sz = a[4] ? a[4] : 4096;
+        void* p = calloc(1, sz);
+        return (uint32_t)(uintptr_t)p;
+    });
+    L.registerApi("coredll.dll", "UnmapViewOfFile", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) free((void*)(uintptr_t)a[0]);
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "FlushFileBuffers", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+
+    // Timezone
+    L.registerApi("coredll.dll", "GetTimeZoneInformation", [](uint32_t* a, int n) -> uint32_t {
+        if (a[0]) memset((void*)(uintptr_t)a[0], 0, 172);
+        return 0; // TIME_ZONE_ID_UNKNOWN
+    });
+    L.registerApi("coredll.dll", "SetTimeZoneInformation", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+
+    // Window extras
+    L.registerApi("coredll.dll", "GetParent", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+    L.registerApi("coredll.dll", "GetClassNameW", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+    L.registerApi("coredll.dll", "BringWindowToTop", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "CreateRectRgn", [this](uint32_t* a, int n) -> uint32_t {
+        return allocHandle();
+    });
+    L.registerApi("coredll.dll", "RectInRegion", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "ExtEscape", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+    L.registerApi("coredll.dll", "TerminateProcess", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "TerminateThread", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "GetExitCodeThread", [](uint32_t* a, int n) -> uint32_t {
+        if (a[1]) *(uint32_t*)(uintptr_t)a[1] = 0;
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "FindClose", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "FindNextFileW", [](uint32_t* a, int n) -> uint32_t {
+        return 0; // no more files
+    });
+    L.registerApi("coredll.dll", "ReleaseMutex", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "InterlockedIncrement", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        int32_t* p = (int32_t*)(uintptr_t)a[0];
+        return (uint32_t)__sync_add_and_fetch(p, 1);
+    });
+    L.registerApi("coredll.dll", "InterlockedDecrement", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        int32_t* p = (int32_t*)(uintptr_t)a[0];
+        return (uint32_t)__sync_sub_and_fetch(p, 1);
+    });
+    L.registerApi("coredll.dll", "InterlockedExchange", [](uint32_t* a, int n) -> uint32_t {
+        if (!a[0]) return 0;
+        int32_t* p = (int32_t*)(uintptr_t)a[0];
+        return (uint32_t)__sync_lock_test_and_set(p, (int32_t)a[1]);
+    });
 }
