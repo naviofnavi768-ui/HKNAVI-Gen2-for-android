@@ -102,7 +102,7 @@ struct LoadedModule {
     bool is_dll;
 };
 
-static const int MAX_DISPATCH_SLOTS = 512;
+static const int MAX_DISPATCH_SLOTS = 1024;
 
 class PELoader {
 public:

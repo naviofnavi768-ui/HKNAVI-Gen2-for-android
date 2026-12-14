@@ -7,6 +7,10 @@
 #include <ctime>
 #include <chrono>
 #include <sys/mman.h>
+#include <cmath>
+#include <cstdlib>
+#include <cstdarg>
+#include <setjmp.h>
 
 #define TAG "WinCEApi"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -1659,4 +1663,328 @@ void WinCEApi::registerMisc() {
         int32_t* p = (int32_t*)(uintptr_t)a[0];
         return (uint32_t)__sync_lock_test_and_set(p, (int32_t)a[1]);
     });
+
+    // --- Math functions ---
+    L.registerApi("coredll.dll", "sin", [](uint32_t* a, int n) -> uint32_t {
+        // double in R0:R1, return double in R0:R1
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::sin(in.d);
+        // Store result back: R0=lo, R1=hi (via thunk return mechanism)
+        // For ARM soft-float, doubles return in R0:R1
+        // We write R1 to a[1] and return R0
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "cos", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::cos(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "tan", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::tan(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "acos", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::acos(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "atan", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::atan(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "atan2", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } y, x, out;
+        y.u.lo = a[0]; y.u.hi = a[1];
+        x.u.lo = a[2]; x.u.hi = a[3];
+        out.d = ::atan2(y.d, x.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "sqrt", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::sqrt(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "pow", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } b, e, out;
+        b.u.lo = a[0]; b.u.hi = a[1];
+        e.u.lo = a[2]; e.u.hi = a[3];
+        out.d = ::pow(b.d, e.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "fabs", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::fabs(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "floor", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = ::floor(in.d);
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+
+    // --- ARM soft-float single precision helpers ---
+    // __adds: float + float, args/return in R0
+    L.registerApi("coredll.dll", "__adds", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y, r;
+        x.u = a[0]; y.u = a[1];
+        r.f = x.f + y.f;
+        return r.u;
+    });
+    L.registerApi("coredll.dll", "__subs", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y, r;
+        x.u = a[0]; y.u = a[1];
+        r.f = x.f - y.f;
+        return r.u;
+    });
+    L.registerApi("coredll.dll", "__muls", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y, r;
+        x.u = a[0]; y.u = a[1];
+        r.f = x.f * y.f;
+        return r.u;
+    });
+    L.registerApi("coredll.dll", "__divs", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y, r;
+        x.u = a[0]; y.u = a[1];
+        r.f = (y.f != 0.0f) ? x.f / y.f : 0.0f;
+        return r.u;
+    });
+    L.registerApi("coredll.dll", "__negs", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, r;
+        x.u = a[0];
+        r.f = -x.f;
+        return r.u;
+    });
+    // float comparisons: return 0 (false) or 1 (true)
+    L.registerApi("coredll.dll", "__eqs", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y;
+        x.u = a[0]; y.u = a[1];
+        return x.f == y.f ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__nes", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y;
+        x.u = a[0]; y.u = a[1];
+        return x.f != y.f ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__lts", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y;
+        x.u = a[0]; y.u = a[1];
+        return x.f < y.f ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__les", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y;
+        x.u = a[0]; y.u = a[1];
+        return x.f <= y.f ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__gts", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y;
+        x.u = a[0]; y.u = a[1];
+        return x.f > y.f ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__ges", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x, y;
+        x.u = a[0]; y.u = a[1];
+        return x.f >= y.f ? 1 : 0;
+    });
+    // float <-> int conversions
+    L.registerApi("coredll.dll", "__stoi", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x;
+        x.u = a[0];
+        return (uint32_t)(int32_t)x.f;
+    });
+    L.registerApi("coredll.dll", "__stou", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } x;
+        x.u = a[0];
+        return (uint32_t)x.f;
+    });
+    L.registerApi("coredll.dll", "__itos", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } r;
+        r.f = (float)(int32_t)a[0];
+        return r.u;
+    });
+    L.registerApi("coredll.dll", "__utos", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } r;
+        r.f = (float)a[0];
+        return r.u;
+    });
+    // float <-> double conversions
+    L.registerApi("coredll.dll", "__stod", [](uint32_t* a, int n) -> uint32_t {
+        union { uint32_t u; float f; } in;
+        union { struct { uint32_t lo, hi; } u; double d; } out;
+        in.u = a[0];
+        out.d = (double)in.f;
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    L.registerApi("coredll.dll", "__dtos", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in;
+        union { uint32_t u; float f; } out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.f = (float)in.d;
+        return out.u;
+    });
+
+    // --- ARM soft-float double precision helpers ---
+    L.registerApi("coredll.dll", "__negd", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in, out;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        out.d = -in.d;
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+    // double comparisons
+    L.registerApi("coredll.dll", "__ged", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } x, y;
+        x.u.lo = a[0]; x.u.hi = a[1];
+        y.u.lo = a[2]; y.u.hi = a[3];
+        return x.d >= y.d ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__led", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } x, y;
+        x.u.lo = a[0]; x.u.hi = a[1];
+        y.u.lo = a[2]; y.u.hi = a[3];
+        return x.d <= y.d ? 1 : 0;
+    });
+    L.registerApi("coredll.dll", "__ltd", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } x, y;
+        x.u.lo = a[0]; x.u.hi = a[1];
+        y.u.lo = a[2]; y.u.hi = a[3];
+        return x.d < y.d ? 1 : 0;
+    });
+    // double <-> unsigned int
+    L.registerApi("coredll.dll", "__dtou", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } in;
+        in.u.lo = a[0]; in.u.hi = a[1];
+        return (uint32_t)in.d;
+    });
+    L.registerApi("coredll.dll", "__utod", [](uint32_t* a, int n) -> uint32_t {
+        union { struct { uint32_t lo, hi; } u; double d; } out;
+        out.d = (double)a[0];
+        a[1] = out.u.hi;
+        return out.u.lo;
+    });
+
+    // --- ARM runtime division helpers ---
+    L.registerApi("coredll.dll", "__rt_udiv", [](uint32_t* a, int n) -> uint32_t {
+        // R0 = divisor, R1 = dividend; returns quotient in R0, remainder in R1
+        uint32_t divisor = a[0], dividend = a[1];
+        if (divisor == 0) { a[1] = 0; return 0; }
+        a[1] = dividend % divisor;
+        return dividend / divisor;
+    });
+    L.registerApi("coredll.dll", "__rt_sdiv64by64", [](uint32_t* a, int n) -> uint32_t {
+        // 64-bit signed division: R0:R1 / R2:R3 → R0:R1
+        int64_t dividend = (int64_t)(((uint64_t)a[1] << 32) | a[0]);
+        int64_t divisor = (int64_t)(((uint64_t)a[3] << 32) | a[2]);
+        if (divisor == 0) { a[1] = 0; return 0; }
+        int64_t result = dividend / divisor;
+        a[1] = (uint32_t)(result >> 32);
+        return (uint32_t)result;
+    });
+    L.registerApi("coredll.dll", "__rt_srem64by64", [](uint32_t* a, int n) -> uint32_t {
+        int64_t dividend = (int64_t)(((uint64_t)a[1] << 32) | a[0]);
+        int64_t divisor = (int64_t)(((uint64_t)a[3] << 32) | a[2]);
+        if (divisor == 0) { a[1] = 0; return 0; }
+        int64_t result = dividend % divisor;
+        a[1] = (uint32_t)(result >> 32);
+        return (uint32_t)result;
+    });
+
+    // --- Additional CRT functions ---
+    L.registerApi("coredll.dll", "qsort", [](uint32_t* a, int n) -> uint32_t {
+        // qsort(base, num, width, compare) - compare is ARM function pointer
+        void* base = (void*)(uintptr_t)a[0];
+        size_t num = a[1], width = a[2];
+        typedef int (*CmpFunc)(const void*, const void*);
+        CmpFunc cmp = (CmpFunc)(uintptr_t)a[3];
+        if (base && cmp) qsort(base, num, width, cmp);
+        return 0;
+    });
+    L.registerApi("coredll.dll", "_itoa", [](uint32_t* a, int n) -> uint32_t {
+        char* buf = (char*)(uintptr_t)a[1];
+        int radix = (int)a[2];
+        if (!buf) return 0;
+        int val = (int)a[0];
+        if (radix == 10) sprintf(buf, "%d", val);
+        else if (radix == 16) sprintf(buf, "%x", (unsigned)val);
+        else if (radix == 8) sprintf(buf, "%o", (unsigned)val);
+        else sprintf(buf, "%d", val);
+        return a[1];
+    });
+    L.registerApi("coredll.dll", "fscanf", [](uint32_t* a, int n) -> uint32_t {
+        return 0; // stub — varargs can't be forwarded
+    });
+    L.registerApi("coredll.dll", "_msize", [](uint32_t* a, int n) -> uint32_t {
+        // Returns size of malloc block — not portable, return 0
+        return 0;
+    });
+    L.registerApi("coredll.dll", "_XcptFilter", [](uint32_t* a, int n) -> uint32_t {
+        return 1; // EXCEPTION_EXECUTE_HANDLER
+    });
+    L.registerApi("coredll.dll", "__C_specific_handler", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+    L.registerApi("coredll.dll", "__report_gsfailure", [](uint32_t* a, int n) -> uint32_t {
+        LOGW("__report_gsfailure called — buffer overrun detected by navi");
+        return 0;
+    });
+    L.registerApi("coredll.dll", "__security_gen_cookie2", [](uint32_t* a, int n) -> uint32_t {
+        return 0x12345678; // arbitrary security cookie
+    });
+    L.registerApi("coredll.dll", "longjmp", [](uint32_t* a, int n) -> uint32_t {
+        // Can't really implement longjmp through the thunk — stub
+        LOGW("longjmp called — cannot emulate through thunk, returning");
+        return 0;
+    });
+    L.registerApi("coredll.dll", "setjmp", [](uint32_t* a, int n) -> uint32_t {
+        // setjmp returns 0 on first call
+        return 0;
+    });
+
+    // MSVC runtime helpers
+    L.registerApi("coredll.dll", "??_M@YAXPAXIHP6AX0@Z@Z", [](uint32_t* a, int n) -> uint32_t {
+        // __ehvec_dtor — array destructor iterator; call dtor for each element
+        return 0; // stub
+    });
+    L.registerApi("coredll.dll", "??_L@YAXPAXIHP6AX0@Z1@Z", [](uint32_t* a, int n) -> uint32_t {
+        // __ehvec_ctor — array constructor iterator
+        return 0; // stub
+    });
+    L.registerApi("coredll.dll", "?terminate@std@@YAXXZ", [](uint32_t* a, int n) -> uint32_t {
+        LOGW("std::terminate called");
+        return 0;
+    });
+
+    // WinCE message queue APIs
+    L.registerApi("coredll.dll", "CreateMsgQueue", [](uint32_t* a, int n) -> uint32_t {
+        return 0x5000; // fake handle
+    });
+    L.registerApi("coredll.dll", "CloseMsgQueue", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+    L.registerApi("coredll.dll", "RedrawWindow", [](uint32_t* a, int n) -> uint32_t {
+        return TRUE_VAL;
+    });
+
+    // Increase dispatch table if needed
+    // MAX_DISPATCH_SLOTS is 512, we have ~170 used + ~100 new = ~270
 }

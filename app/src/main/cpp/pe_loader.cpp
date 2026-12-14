@@ -22,8 +22,11 @@ static const char* g_dispatch_names[MAX_DISPATCH_SLOTS];
 extern "C" __attribute__((used))
 uint32_t wince_api_dispatch(uint32_t slot, uint32_t* args) {
     if (slot < MAX_DISPATCH_SLOTS && g_dispatch_table[slot]) {
-        LOGI("API call slot %u: %s", slot,
-             g_dispatch_names[slot] ? g_dispatch_names[slot] : "?");
+        static int call_count = 0;
+        if (++call_count <= 500 || (call_count % 10000) == 0) {
+            LOGI("API call slot %u: %s (total=%d)", slot,
+                 g_dispatch_names[slot] ? g_dispatch_names[slot] : "?", call_count);
+        }
         return g_dispatch_table[slot](args, 8);
     }
     LOGW("Unhandled API slot %u (%s)", slot,
@@ -112,6 +115,7 @@ PELoader::PELoader() : thunk_pool_(nullptr), thunk_offset_(0), next_slot_(0) {
     int ldr_off = off;
     emit16(d + off, 0x0000); off += 2; // placeholder LDR R4, [PC, #N]
     emit16(d + off, 0x47A0); off += 2; // BLX R4
+    emit16(d + off, 0x9901); off += 2; // LDR R1, [SP, #4] — restore R1 from args[1] for double returns
     emit16(d + off, 0xB008); off += 2; // ADD SP, #32
     emit16(d + off, 0xBD30); off += 2; // POP {R4, R5, PC}
     // Align to 4 bytes for literal

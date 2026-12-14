@@ -192,6 +192,69 @@ static void crash_handler(int sig, siginfo_t* info, void* ctx) {
         }
     }
 
+    // SIGBUS: unaligned memory access — emulate the load/store with byte-by-byte access
+    static int g_bus_count = 0;
+    if (sig == SIGBUS && g_bus_count < MAX_SIGILL_SKIP) {
+        g_bus_count++;
+        auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
+        bool thumb = (mc.arm_cpsr & 0x20) != 0;
+        uint32_t pc = mc.arm_pc;
+        uint8_t* code = (uint8_t*)(uintptr_t)pc;
+        uintptr_t fault = (uintptr_t)info->si_addr;
+
+        if (g_bus_count <= 20) {
+            __android_log_print(ANDROID_LOG_WARN, TAG,
+                "SIGBUS #%d at PC=0x%08X fault=0x%X (unaligned access, emulating)",
+                g_bus_count, pc, (uint32_t)fault);
+        }
+
+        if (thumb) {
+            uint16_t hw = *(uint16_t*)code;
+            bool is32 = ((hw >> 11) >= 0x1D);
+            if (is32) {
+                uint16_t hw2 = *(uint16_t*)(code + 2);
+                int rt = (hw2 >> 12) & 0xF;
+                // Emulate as unaligned LDR: read 4 bytes individually
+                if (rt < 15 && fault) {
+                    uint8_t* p = (uint8_t*)fault;
+                    uint32_t val = p[0] | (p[1]<<8) | (p[2]<<16) | (p[3]<<24);
+                    (&mc.arm_r0)[rt] = val;
+                }
+                mc.arm_pc += 4;
+            } else {
+                int rt = hw & 7;
+                if (fault) {
+                    uint8_t* p = (uint8_t*)fault;
+                    uint32_t val = p[0] | (p[1]<<8) | (p[2]<<16) | (p[3]<<24);
+                    (&mc.arm_r0)[rt] = val;
+                }
+                mc.arm_pc += 2;
+            }
+        } else {
+            uint32_t insn = *(uint32_t*)code;
+            int rt = (insn >> 12) & 0xF;
+            bool is_load = (insn & (1<<20)) != 0;
+            if (is_load && rt < 15 && fault) {
+                uint8_t* p = (uint8_t*)fault;
+                uint32_t val = p[0] | (p[1]<<8) | (p[2]<<16) | (p[3]<<24);
+                (&mc.arm_r0)[rt] = val;
+            } else if (!is_load && rt < 15 && fault) {
+                // Store: write register value byte-by-byte
+                uint32_t val = (&mc.arm_r0)[rt];
+                uint8_t* p = (uint8_t*)fault;
+                p[0] = val & 0xFF; p[1] = (val>>8)&0xFF;
+                p[2] = (val>>16)&0xFF; p[3] = (val>>24)&0xFF;
+            }
+            mc.arm_pc += 4;
+        }
+
+        if (g_bus_count <= 20 || (g_bus_count % 1000) == 0) {
+            snprintf(g_status, sizeof(g_status),
+                "Running (bus=%d segv=%d ill=%d)", g_bus_count, g_segv_count, g_sigill_count);
+        }
+        return;
+    }
+
     // SIGSEGV on low addresses (NULL pointer dereference from stubbed APIs returning 0):
     // skip the faulting load/store instruction and set destination register to 0.
     static int g_segv_count = 0;
