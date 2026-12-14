@@ -192,8 +192,11 @@ static void crash_handler(int sig, siginfo_t* info, void* ctx) {
         }
     }
 
-    // SIGBUS: unaligned memory access — emulate the load/store with byte-by-byte access
+    // Signal counters (declared before use by both handlers)
     static int g_bus_count = 0;
+    static int g_segv_count = 0;
+
+    // SIGBUS: unaligned memory access — emulate the load/store with byte-by-byte access
     if (sig == SIGBUS && g_bus_count < MAX_SIGILL_SKIP) {
         g_bus_count++;
         auto& mc = ((ucontext_t*)ctx)->uc_mcontext;
@@ -257,7 +260,6 @@ static void crash_handler(int sig, siginfo_t* info, void* ctx) {
 
     // SIGSEGV on low addresses (NULL pointer dereference from stubbed APIs returning 0):
     // skip the faulting load/store instruction and set destination register to 0.
-    static int g_segv_count = 0;
     if (sig == SIGSEGV && g_segv_count < MAX_SIGILL_SKIP) {
         uintptr_t fault = (uintptr_t)info->si_addr;
         if (fault < 0x100000) {
