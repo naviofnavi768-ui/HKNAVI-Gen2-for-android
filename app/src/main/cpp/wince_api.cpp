@@ -1,8 +1,8 @@
 #include "wince_api.h"
 #include "vfs.h"
 #include "gps_bridge.h"
-#include "gl_emu.h"
-#include "gles1_funcs.h"
+#include <dlfcn.h>
+#include <EGL/egl.h>
 #include <android/log.h>
 #include <unordered_map>
 #include <cstring>
@@ -2789,91 +2789,260 @@ void WinCEApi::registerMisc() {
 // --- OpenGL ES 1.x stubs (libGLES_CM.dll) ---
 static inline float u2f(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
 
+// GL function pointers loaded at runtime via dlsym (no link-time dependency on GLESv1_CM)
+namespace gl1 {
+    typedef void (*V_u)(unsigned);
+    typedef void (*V_uu)(unsigned, unsigned);
+    typedef void (*V_ffff)(float, float, float, float);
+    typedef void (*V_uf)(unsigned, float);
+    typedef void (*V_uuuu)(unsigned, unsigned, unsigned, unsigned);
+    typedef void (*V_ubbb)(unsigned char, unsigned char, unsigned char, unsigned char);
+    typedef void (*V_uuuP)(int, unsigned, int, const void*);
+    typedef void (*V_uPc)(int, const unsigned*);
+    typedef void (*V_b)(unsigned char);
+    typedef void (*V_ff)(float, float);
+    typedef void (*V_uuu)(unsigned, unsigned, unsigned);
+    typedef void (*V_uuuPv)(unsigned, int, unsigned, const void*);
+    typedef void (*V)(void);
+    typedef void (*V_ffffff)(float, float, float, float, float, float);
+    typedef void (*V_uP)(int, unsigned*);
+    typedef unsigned (*U)(void);
+    typedef void (*V_uPf)(unsigned, float*);
+    typedef void (*V_uPi)(unsigned, int*);
+    typedef const unsigned char* (*S)(unsigned);
+    typedef void (*V_uuPf)(unsigned, unsigned, const float*);
+    typedef void (*V_Pf)(const float*);
+    typedef void (*V_uuf)(unsigned, unsigned, float);
+    typedef void (*V_uuPfv)(unsigned, unsigned, const float*);
+    typedef void (*V_uuuPn)(unsigned, int, const void*);
+    typedef void (*V_f)(float);
+    typedef void (*V_ffff4)(float, float, float, float);
+    typedef void (*V_iiii)(int, int, int, int);
+    typedef void (*V_uui)(unsigned, unsigned, int);
+    typedef void (*V_uuiiiiuuP)(unsigned, int, int, int, int, int, unsigned, unsigned, const void*);
+    typedef void (*V_uiiiiiuuP)(unsigned, int, int, int, int, int, unsigned, unsigned, const void*);
+    typedef void (*V_fff)(float, float, float);
+    typedef void (*V_iiiiuuP)(int, int, int, int, unsigned, unsigned, void*);
+
+    static void* lib = nullptr;
+    static V_uf glAlphaFunc;
+    static V_uu glBindTexture, glBlendFunc;
+    static V_u glClear;
+    static V_ffff glClearColor;
+    static V_f glClearDepthf;
+    static V_ffff glColor4f;
+    static V_ubbb glColor4ub;
+    static V_uuuP glColorPointer;
+    static V_uPc glDeleteTextures;
+    static V_u glDepthFunc;
+    static V_b glDepthMask;
+    static V_ff glDepthRangef;
+    static V_u glDisable, glDisableClientState, glEnable, glEnableClientState;
+    static V_uuu glDrawArrays;
+    static V_uuuPv glDrawElements;
+    static V glFinish;
+    static V_ffffff glFrustumf, glOrthof;
+    static V_uP glGenTextures;
+    static U glGetError;
+    static V_uPf glGetFloatv;
+    static V_uPi glGetIntegerv;
+    static S glGetString;
+    static V_uu glHint;
+    static V_uuPf glLightfv;
+    static V glLoadIdentity;
+    static V_Pf glLoadMatrixf;
+    static V_uuf glMaterialf;
+    static V_uuPfv glMaterialfv;
+    static V_u glMatrixMode;
+    static V_uuuPn glNormalPointer;
+    static V glPopMatrix, glPushMatrix;
+    static V_ffff glRotatef;
+    static V_fff glScalef, glTranslatef;
+    static V_iiii glScissor;
+    static V_u glShadeModel;
+    static V_uuu glStencilFunc;
+    static V_uuuP glTexCoordPointer;
+    static V_uuf glTexEnvf;
+    static V_uui glTexEnvi;
+    static V_uuiiiiuuP glTexImage2D;
+    static V_uf glTexParameterf;
+    static V_uui glTexParameteri;
+    static V_uiiiiiuuP glTexSubImage2D;
+    static V_uuuP glVertexPointer;
+    static V_iiii glViewport;
+    static V_f glPointSize;
+    static V_iiiiuuP glReadPixels;
+
+    static bool loaded = false;
+    static EGLDisplay dpy = EGL_NO_DISPLAY;
+    static EGLContext ctx = EGL_NO_CONTEXT;
+    static EGLSurface surf = EGL_NO_SURFACE;
+    static bool ctx_ready = false;
+    static std::mutex px_mutex;
+    static std::vector<uint8_t> px_buf;
+    static std::atomic<bool> frame_ready{false};
+    static int fb_w = 800, fb_h = 480;
+
+    static bool load() {
+        lib = dlopen("libGLESv1_CM.so", RTLD_NOW);
+        if (!lib) return false;
+#define L(n) n = (decltype(n))dlsym(lib, #n); if(!n) return false;
+        L(glAlphaFunc) L(glBindTexture) L(glBlendFunc) L(glClear)
+        L(glClearColor) L(glClearDepthf) L(glColor4f) L(glColor4ub)
+        L(glColorPointer) L(glDeleteTextures) L(glDepthFunc) L(glDepthMask)
+        L(glDepthRangef) L(glDisable) L(glDisableClientState)
+        L(glDrawArrays) L(glDrawElements) L(glEnable) L(glEnableClientState)
+        L(glFinish) L(glFrustumf) L(glGenTextures) L(glGetError)
+        L(glGetFloatv) L(glGetIntegerv) L(glGetString) L(glHint)
+        L(glLightfv) L(glLoadIdentity) L(glLoadMatrixf) L(glMaterialf)
+        L(glMaterialfv) L(glMatrixMode) L(glNormalPointer) L(glOrthof)
+        L(glPopMatrix) L(glPushMatrix) L(glRotatef) L(glScalef)
+        L(glScissor) L(glShadeModel) L(glStencilFunc) L(glTexCoordPointer)
+        L(glTexEnvf) L(glTexEnvi) L(glTexImage2D) L(glTexParameterf)
+        L(glTexParameteri) L(glTexSubImage2D) L(glTranslatef)
+        L(glVertexPointer) L(glViewport) L(glPointSize) L(glReadPixels)
+#undef L
+        loaded = true;
+        return true;
+    }
+
+    static bool initContext() {
+        px_buf.resize(fb_w * fb_h * 4);
+        dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (dpy == EGL_NO_DISPLAY) return false;
+        EGLint maj, min;
+        if (!eglInitialize(dpy, &maj, &min)) return false;
+        EGLint cfgA[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES_BIT,
+            EGL_RED_SIZE,8, EGL_GREEN_SIZE,8, EGL_BLUE_SIZE,8, EGL_ALPHA_SIZE,8,
+            EGL_DEPTH_SIZE,16, EGL_STENCIL_SIZE,8, EGL_NONE };
+        EGLConfig cfg; EGLint nc;
+        if (!eglChooseConfig(dpy, cfgA, &cfg, 1, &nc) || nc == 0) return false;
+        EGLint pbA[] = { EGL_WIDTH, fb_w, EGL_HEIGHT, fb_h, EGL_NONE };
+        surf = eglCreatePbufferSurface(dpy, cfg, pbA);
+        if (surf == EGL_NO_SURFACE) return false;
+        EGLint ctxA[] = { EGL_CONTEXT_CLIENT_VERSION, 1, EGL_NONE };
+        ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctxA);
+        if (ctx == EGL_NO_CONTEXT) { eglDestroySurface(dpy, surf); return false; }
+        if (!eglMakeCurrent(dpy, surf, surf, ctx)) {
+            eglDestroyContext(dpy, ctx); eglDestroySurface(dpy, surf); return false;
+        }
+        ctx_ready = true;
+        return true;
+    }
+
+    static void readback() {
+        if (!ctx_ready) return;
+        glFinish();
+        std::lock_guard<std::mutex> lk(px_mutex);
+        glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, px_buf.data());
+        frame_ready.store(true, std::memory_order_release);
+    }
+}
+
+uint8_t* WinCEApi::getGLFrame(int* w, int* h) {
+    if (!gl1::frame_ready.load(std::memory_order_acquire)) return nullptr;
+    std::lock_guard<std::mutex> lk(gl1::px_mutex);
+    *w = gl1::fb_w;
+    *h = gl1::fb_h;
+    gl1::frame_ready.store(false, std::memory_order_release);
+    return gl1::px_buf.data();
+}
+
 void WinCEApi::registerOpenGL() {
     auto& L = loader_;
-    GLEmu* emu = gl_emu_;
+
+    // Try to load GLES1 functions and create EGL context at registration time
+    // (this runs on the emu thread before WinMain)
+    if (gl1::load()) {
+        LOGI("GLES1 functions loaded via dlsym");
+        if (gl1::initContext()) {
+            LOGI("GL ES 1.1 pbuffer context ready (%dx%d)", gl1::fb_w, gl1::fb_h);
+        } else {
+            LOGE("GL ES 1.1 context creation failed");
+        }
+    } else {
+        LOGE("Failed to load libGLESv1_CM.so via dlsym");
+    }
 
 #define GL_FWD(name, call) \
     L.registerApi("libGLES_CM.dll", #name, [](uint32_t* a, int n) -> uint32_t { \
-        if (p_##name) { call; } return 0; \
+        if (gl1::name) { call; } return 0; \
     })
 
-    GL_FWD(glAlphaFunc, p_glAlphaFunc(a[0], u2f(a[1])));
-    GL_FWD(glBindTexture, p_glBindTexture(a[0], a[1]));
-    GL_FWD(glBlendFunc, p_glBlendFunc(a[0], a[1]));
-    GL_FWD(glClear, p_glClear(a[0]));
-    GL_FWD(glClearColor, p_glClearColor(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
-    GL_FWD(glClearDepthf, p_glClearDepthf(u2f(a[0])));
-    GL_FWD(glColor4f, p_glColor4f(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
-    GL_FWD(glColor4ub, p_glColor4ub(a[0]&0xFF, a[1]&0xFF, a[2]&0xFF, a[3]&0xFF));
-    GL_FWD(glColorPointer, p_glColorPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]));
-    GL_FWD(glDeleteTextures, p_glDeleteTextures(a[0], (const GLuint1*)(uintptr_t)a[1]));
-    GL_FWD(glDepthFunc, p_glDepthFunc(a[0]));
-    GL_FWD(glDepthMask, p_glDepthMask(a[0]));
-    GL_FWD(glDepthRangef, p_glDepthRangef(u2f(a[0]), u2f(a[1])));
-    GL_FWD(glDisable, p_glDisable(a[0]));
-    GL_FWD(glDisableClientState, p_glDisableClientState(a[0]));
+    GL_FWD(glAlphaFunc, gl1::glAlphaFunc(a[0], u2f(a[1])));
+    GL_FWD(glBindTexture, gl1::glBindTexture(a[0], a[1]));
+    GL_FWD(glBlendFunc, gl1::glBlendFunc(a[0], a[1]));
+    GL_FWD(glClear, gl1::glClear(a[0]));
+    GL_FWD(glClearColor, gl1::glClearColor(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
+    GL_FWD(glClearDepthf, gl1::glClearDepthf(u2f(a[0])));
+    GL_FWD(glColor4f, gl1::glColor4f(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
+    GL_FWD(glColor4ub, gl1::glColor4ub(a[0]&0xFF, a[1]&0xFF, a[2]&0xFF, a[3]&0xFF));
+    GL_FWD(glColorPointer, gl1::glColorPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]));
+    GL_FWD(glDeleteTextures, gl1::glDeleteTextures(a[0], (const unsigned*)(uintptr_t)a[1]));
+    GL_FWD(glDepthFunc, gl1::glDepthFunc(a[0]));
+    GL_FWD(glDepthMask, gl1::glDepthMask(a[0]));
+    GL_FWD(glDepthRangef, gl1::glDepthRangef(u2f(a[0]), u2f(a[1])));
+    GL_FWD(glDisable, gl1::glDisable(a[0]));
+    GL_FWD(glDisableClientState, gl1::glDisableClientState(a[0]));
 
-    L.registerApi("libGLES_CM.dll", "glDrawArrays", [emu](uint32_t* a, int n) -> uint32_t {
-        if (p_glDrawArrays) p_glDrawArrays(a[0], a[1], a[2]);
-        if (emu) emu->readbackIfNeeded();
+    L.registerApi("libGLES_CM.dll", "glDrawArrays", [](uint32_t* a, int n) -> uint32_t {
+        if (gl1::glDrawArrays) gl1::glDrawArrays(a[0], a[1], a[2]);
+        gl1::readback();
         return 0;
     });
-    L.registerApi("libGLES_CM.dll", "glDrawElements", [emu](uint32_t* a, int n) -> uint32_t {
-        if (p_glDrawElements) p_glDrawElements(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]);
-        if (emu) emu->readbackIfNeeded();
+    L.registerApi("libGLES_CM.dll", "glDrawElements", [](uint32_t* a, int n) -> uint32_t {
+        if (gl1::glDrawElements) gl1::glDrawElements(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]);
+        gl1::readback();
         return 0;
     });
 
-    GL_FWD(glEnable, p_glEnable(a[0]));
-    GL_FWD(glEnableClientState, p_glEnableClientState(a[0]));
-    GL_FWD(glFinish, p_glFinish());
-    GL_FWD(glFrustumf, p_glFrustumf(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5])));
+    GL_FWD(glEnable, gl1::glEnable(a[0]));
+    GL_FWD(glEnableClientState, gl1::glEnableClientState(a[0]));
+    GL_FWD(glFinish, gl1::glFinish());
+    GL_FWD(glFrustumf, gl1::glFrustumf(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5])));
 
     L.registerApi("libGLES_CM.dll", "glGenTextures", [](uint32_t* a, int n) -> uint32_t {
-        if (p_glGenTextures) p_glGenTextures(a[0], (GLuint1*)(uintptr_t)a[1]);
+        if (gl1::glGenTextures) gl1::glGenTextures(a[0], (unsigned*)(uintptr_t)a[1]);
         return 0;
     });
-
     L.registerApi("libGLES_CM.dll", "glGetError", [](uint32_t* a, int n) -> uint32_t {
-        return p_glGetError ? p_glGetError() : 0;
+        return gl1::glGetError ? gl1::glGetError() : 0;
     });
-    GL_FWD(glGetFloatv, p_glGetFloatv(a[0], (GLfloat1*)(uintptr_t)a[1]));
-    GL_FWD(glGetIntegerv, p_glGetIntegerv(a[0], (GLint1*)(uintptr_t)a[1]));
+    GL_FWD(glGetFloatv, gl1::glGetFloatv(a[0], (float*)(uintptr_t)a[1]));
+    GL_FWD(glGetIntegerv, gl1::glGetIntegerv(a[0], (int*)(uintptr_t)a[1]));
     L.registerApi("libGLES_CM.dll", "glGetString", [](uint32_t* a, int n) -> uint32_t {
-        return p_glGetString ? (uint32_t)(uintptr_t)p_glGetString(a[0]) : 0;
+        return gl1::glGetString ? (uint32_t)(uintptr_t)gl1::glGetString(a[0]) : 0;
     });
+    GL_FWD(glHint, gl1::glHint(a[0], a[1]));
+    GL_FWD(glLightfv, gl1::glLightfv(a[0], a[1], (const float*)(uintptr_t)a[2]));
+    GL_FWD(glLoadIdentity, gl1::glLoadIdentity());
+    GL_FWD(glLoadMatrixf, gl1::glLoadMatrixf((const float*)(uintptr_t)a[0]));
+    GL_FWD(glMaterialf, gl1::glMaterialf(a[0], a[1], u2f(a[2])));
+    GL_FWD(glMaterialfv, gl1::glMaterialfv(a[0], a[1], (const float*)(uintptr_t)a[2]));
+    GL_FWD(glMatrixMode, gl1::glMatrixMode(a[0]));
+    GL_FWD(glNormalPointer, gl1::glNormalPointer(a[0], a[1], (const void*)(uintptr_t)a[2]));
+    GL_FWD(glOrthof, gl1::glOrthof(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5])));
+    GL_FWD(glPopMatrix, gl1::glPopMatrix());
+    GL_FWD(glPushMatrix, gl1::glPushMatrix());
+    GL_FWD(glRotatef, gl1::glRotatef(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
+    GL_FWD(glScalef, gl1::glScalef(u2f(a[0]), u2f(a[1]), u2f(a[2])));
+    GL_FWD(glScissor, gl1::glScissor(a[0], a[1], a[2], a[3]));
+    GL_FWD(glShadeModel, gl1::glShadeModel(a[0]));
+    GL_FWD(glStencilFunc, gl1::glStencilFunc(a[0], a[1], a[2]));
+    GL_FWD(glTexCoordPointer, gl1::glTexCoordPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]));
+    GL_FWD(glTexEnvf, gl1::glTexEnvf(a[0], a[1], u2f(a[2])));
+    GL_FWD(glTexEnvi, gl1::glTexEnvi(a[0], a[1], a[2]));
+    GL_FWD(glTexImage2D, gl1::glTexImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)(uintptr_t)a[8]));
+    GL_FWD(glTexParameterf, gl1::glTexParameterf(a[0], a[1], u2f(a[2])));
+    GL_FWD(glTexParameteri, gl1::glTexParameteri(a[0], a[1], a[2]));
+    GL_FWD(glTexSubImage2D, gl1::glTexSubImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)(uintptr_t)a[8]));
+    GL_FWD(glTranslatef, gl1::glTranslatef(u2f(a[0]), u2f(a[1]), u2f(a[2])));
+    GL_FWD(glVertexPointer, gl1::glVertexPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]));
+    GL_FWD(glViewport, gl1::glViewport(a[0], a[1], a[2], a[3]));
+    GL_FWD(glPointSize, gl1::glPointSize(u2f(a[0])));
 
-    GL_FWD(glHint, p_glHint(a[0], a[1]));
-    GL_FWD(glLightfv, p_glLightfv(a[0], a[1], (const GLfloat1*)(uintptr_t)a[2]));
-    GL_FWD(glLoadIdentity, p_glLoadIdentity());
-    GL_FWD(glLoadMatrixf, p_glLoadMatrixf((const GLfloat1*)(uintptr_t)a[0]));
-    GL_FWD(glMaterialf, p_glMaterialf(a[0], a[1], u2f(a[2])));
-    GL_FWD(glMaterialfv, p_glMaterialfv(a[0], a[1], (const GLfloat1*)(uintptr_t)a[2]));
-    GL_FWD(glMatrixMode, p_glMatrixMode(a[0]));
-    GL_FWD(glNormalPointer, p_glNormalPointer(a[0], a[1], (const void*)(uintptr_t)a[2]));
-    GL_FWD(glOrthof, p_glOrthof(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5])));
-    GL_FWD(glPopMatrix, p_glPopMatrix());
-    GL_FWD(glPushMatrix, p_glPushMatrix());
-    GL_FWD(glRotatef, p_glRotatef(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
-    GL_FWD(glScalef, p_glScalef(u2f(a[0]), u2f(a[1]), u2f(a[2])));
-    GL_FWD(glScissor, p_glScissor(a[0], a[1], a[2], a[3]));
-    GL_FWD(glShadeModel, p_glShadeModel(a[0]));
-    GL_FWD(glStencilFunc, p_glStencilFunc(a[0], a[1], a[2]));
-    GL_FWD(glTexCoordPointer, p_glTexCoordPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]));
-    GL_FWD(glTexEnvf, p_glTexEnvf(a[0], a[1], u2f(a[2])));
-    GL_FWD(glTexEnvi, p_glTexEnvi(a[0], a[1], a[2]));
-    GL_FWD(glTexImage2D, p_glTexImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)(uintptr_t)a[8]));
-    GL_FWD(glTexParameterf, p_glTexParameterf(a[0], a[1], u2f(a[2])));
-    GL_FWD(glTexParameteri, p_glTexParameteri(a[0], a[1], a[2]));
-    GL_FWD(glTexSubImage2D, p_glTexSubImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)(uintptr_t)a[8]));
-    GL_FWD(glTranslatef, p_glTranslatef(u2f(a[0]), u2f(a[1]), u2f(a[2])));
-    GL_FWD(glVertexPointer, p_glVertexPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]));
-    GL_FWD(glViewport, p_glViewport(a[0], a[1], a[2], a[3]));
-    GL_FWD(glPointSize, p_glPointSize(u2f(a[0])));
-
-    L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [emu](uint32_t* a, int n) -> uint32_t {
-        if (emu) emu->forceReadback();
+    L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [](uint32_t* a, int n) -> uint32_t {
+        gl1::readback();
         return 1;
     });
 

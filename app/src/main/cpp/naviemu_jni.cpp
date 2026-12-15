@@ -13,7 +13,6 @@
 #include "vfs.h"
 #include "gps_bridge.h"
 #include "gl_bridge.h"
-#include "gl_emu.h"
 
 #define TAG "NaviEmu"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -24,8 +23,6 @@ static WinCEApi* g_api = nullptr;
 static VirtualFS* g_vfs = nullptr;
 static GpsBridge* g_gps = nullptr;
 static GLBridge* g_gl = nullptr;
-static GLEmu* g_gl_emu = nullptr;
-static std::vector<uint8_t> g_display_buf;
 static std::thread g_emu_thread;
 static bool g_running = false;
 
@@ -352,15 +349,6 @@ static void emuThread(std::string exe_path) {
     uint32_t entry = g_loader->getEntryPoint();
     LOGI("Entry point: 0x%08X", entry);
 
-    // Initialize GL ES 1.1 context on emu thread before calling WinMain
-    if (g_gl_emu) {
-        if (g_gl_emu->initContext(800, 480)) {
-            LOGI("GL ES 1.1 pbuffer context ready on emu thread");
-        } else {
-            LOGI("GL ES 1.1 context failed - continuing with stubs");
-        }
-    }
-
 #if defined(__arm__) || defined(__ARM_ARCH)
     // Direct ARM-on-ARM execution
     // WinCE WinMain: int WinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
@@ -428,15 +416,12 @@ Java_com_euavn_naviemu_NaviEngine_nativeInit(JNIEnv* env, jobject thiz,
 
     g_gps = new GpsBridge();
     g_gl = new GLBridge();
-    g_gl_emu = new GLEmu();
-    g_display_buf.resize(800 * 480 * 4);
     g_loader = new PELoader();
     g_loader->addDllSearchDir(data_dir + "/DiskA/windows");
     g_loader->addDllSearchDir(data_dir + "/DiskA/Windows");
     g_loader->addDllSearchDir(data_dir + "/DiskA/Application/Navi");
     g_loader->addDllSearchDir(data_dir);
     g_api = new WinCEApi(*g_loader, *g_vfs, *g_gps);
-    g_api->setGLEmu(g_gl_emu);
     g_api->registerAll();
 
     LOGI("Engine initialized");
@@ -494,11 +479,12 @@ Java_com_euavn_naviemu_NaviEngine_nativeGLInit(JNIEnv* env, jobject thiz,
 
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeGLRender(JNIEnv* env, jobject thiz) {
-    if (g_gl) {
+    if (g_gl && g_api) {
         g_gl->beginFrame();
         int fw = 0, fh = 0;
-        if (g_gl_emu && g_gl_emu->getFrame(g_display_buf.data(), &fw, &fh)) {
-            g_gl->renderFramebuffer(g_display_buf.data(), fw, fh);
+        auto* buf = g_api->getGLFrame(&fw, &fh);
+        if (buf) {
+            g_gl->renderFramebuffer(buf, fw, fh);
         }
         g_gl->endFrame();
     }

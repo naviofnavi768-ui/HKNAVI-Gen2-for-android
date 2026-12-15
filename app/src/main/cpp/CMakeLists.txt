@@ -8,8 +8,6 @@ add_library(naviemu SHARED
     vfs.cpp
     gps_bridge.cpp
     gl_bridge.cpp
-    gl_emu.cpp
-    gles1_funcs.cpp
 )
 
 target_link_libraries(naviemu
