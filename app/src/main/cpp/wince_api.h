@@ -1,7 +1,5 @@
 #pragma once
 #include "pe_loader.h"
-
-class GLEmu;
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -113,10 +111,4 @@ private:
     };
     std::mutex find_mutex_;
     std::unordered_map<uint32_t, std::shared_ptr<FindContext>> find_handles_;
-
-    // GL emulation context (owned externally, set before registerAll)
-public:
-    void setGLEmu(GLEmu* gl) { gl_emu_ = gl; }
-private:
-    GLEmu* gl_emu_ = nullptr;
 };
