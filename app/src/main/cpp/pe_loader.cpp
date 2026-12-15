@@ -493,6 +493,31 @@ const std::unordered_map<uint32_t, std::string>& PELoader::ordinalNames(const st
         if (dll_lower == "coredll.dll") {
             for (auto& e : kCoredllOrdinals) out[e.ord] = e.name;
             LOGI("Using built-in WinCE 6.0 coredll ordinal table (%zu names)", out.size());
+        } else if (dll_lower == "libgles_cm.dll") {
+            // WinCE OpenGL ES 1.1 ordinal table (from Windows CE 6.0 libGLES_CM.dll)
+            static const struct { uint32_t ord; const char* name; } kGlesOrdinals[] = {
+                {1,"glAlphaFunc"},{3,"glBindTexture"},{6,"glBlendFunc"},
+                {10,"glClear"},{14,"glClearColor"},{15,"glClearDepthf"},
+                {17,"glColor4f"},{18,"glColor4ub"},{22,"glColorPointer"},
+                {29,"glDeleteTextures"},{30,"glDepthFunc"},{31,"glDepthMask"},
+                {32,"glDepthRangef"},{38,"glDisable"},{41,"glDisableClientState"},
+                {42,"glDrawArrays"},{47,"glEnable"},{48,"glEnableClientState"},
+                {49,"glFinish"},{52,"glFrustumf"},{53,"glGenTextures"},
+                {54,"glGetError"},{55,"glGetFloatv"},{56,"glGetIntegerv"},
+                {57,"glGetString"},{60,"glHint"},{61,"glLightfv"},
+                {64,"glLoadIdentity"},{65,"glLoadMatrixf"},{67,"glMaterialf"},
+                {68,"glMaterialfv"},{71,"glMatrixMode"},{80,"glNormalPointer"},
+                {82,"glOrthof"},{90,"glPopMatrix"},{91,"glPushMatrix"},
+                {98,"glRotatef"},{105,"glScalef"},{106,"glScissor"},
+                {107,"glShadeModel"},{108,"glStencilFunc"},{112,"glTexCoordPointer"},
+                {114,"glTexEnvf"},{119,"glTexImage2D"},{124,"glTexParameterf"},
+                {125,"glTexParameteri"},{126,"glTexSubImage2D"},
+                {127,"glTranslatef"},{128,"glVertexPointer"},
+                {130,"glViewport"},{131,"glPointSize"},
+                {141,"glDrawElements"},{149,"glTexEnvi"},
+            };
+            for (auto& e : kGlesOrdinals) out[e.ord] = e.name;
+            LOGI("Using built-in WinCE OpenGL ES 1.1 ordinal table (%zu names)", out.size());
         } else {
             LOGW("No %s found for ordinal names", dll_lower.c_str());
         }

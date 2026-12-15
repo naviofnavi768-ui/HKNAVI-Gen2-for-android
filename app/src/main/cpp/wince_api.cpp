@@ -31,6 +31,7 @@ void WinCEApi::registerAll() {
     registerWindow();
     registerComm();
     registerMisc();
+    registerOpenGL();
 }
 
 void WinCEApi::registerKernel() {
@@ -2235,4 +2236,135 @@ void WinCEApi::registerMisc() {
     L.registerApi("zlibce600.dll", "crc32", [](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
+
+    // --- Mozen.dll (TTS/TPEG engine) ---
+    L.registerApi("Mozen.dll", "?InitMozen@@YAPAXPAX@Z", [](uint32_t* a, int n) -> uint32_t {
+        LOGI("Mozen: InitMozen(0x%X)", a[0]);
+        return 0; // NULL = not initialized
+    });
+    L.registerApi("Mozen.dll", "?SendQueryResult@@YAXHPAXH@Z", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+    L.registerApi("Mozen.dll", "?TPEG_SendMsg@@YAXHPAXH@Z", [](uint32_t* a, int n) -> uint32_t {
+        return 0;
+    });
+}
+
+// --- OpenGL ES 1.x stubs (libGLES_CM.dll) ---
+void WinCEApi::registerOpenGL() {
+    auto& L = loader_;
+    static int gl_call_count = 0;
+
+    // We log OpenGL calls to understand the navi's rendering pipeline.
+    // These are stubs — the navi calls them but we don't render via GL yet.
+    // The real rendering bridge will intercept these to draw on Android's surface.
+
+    L.registerApi("libGLES_CM.dll", "glAlphaFunc", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glBindTexture", [](uint32_t* a, int n) -> uint32_t {
+        if (++gl_call_count <= 50) LOGI("GL: glBindTexture(0x%X, %u)", a[0], a[1]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glBlendFunc", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glClear", [](uint32_t* a, int n) -> uint32_t {
+        if (++gl_call_count <= 50) LOGI("GL: glClear(0x%X)", a[0]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glClearColor", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glClearDepthf", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glColor4f", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glColor4ub", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glColorPointer", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDeleteTextures", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDepthFunc", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDepthMask", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDepthRangef", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDisable", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDisableClientState", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDrawArrays", [](uint32_t* a, int n) -> uint32_t {
+        if (++gl_call_count <= 50) LOGI("GL: glDrawArrays(mode=0x%X, first=%d, count=%d)", a[0], a[1], a[2]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glEnable", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glEnableClientState", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glFinish", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glFrustumf", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glGenTextures", [](uint32_t* a, int n) -> uint32_t {
+        // a[0] = count, a[1] = ptr to uint array
+        uint32_t count = a[0];
+        uint32_t* textures = (uint32_t*)(uintptr_t)a[1];
+        static uint32_t next_tex = 1;
+        if (textures && count > 0 && count < 1000) {
+            for (uint32_t i = 0; i < count; i++) textures[i] = next_tex++;
+        }
+        if (gl_call_count++ < 50) LOGI("GL: glGenTextures(%u) → %u", count, next_tex - count);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glGetError", [](uint32_t* a, int n) -> uint32_t {
+        return 0; // GL_NO_ERROR
+    });
+    L.registerApi("libGLES_CM.dll", "glGetFloatv", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glGetIntegerv", [](uint32_t* a, int n) -> uint32_t {
+        // Return reasonable defaults for common queries
+        uint32_t pname = a[0];
+        int32_t* params = (int32_t*)(uintptr_t)a[1];
+        if (params) {
+            if (pname == 0x0D33) *params = 2048;      // GL_MAX_TEXTURE_SIZE
+            else if (pname == 0x0D32) *params = 2;     // GL_MAX_TEXTURE_UNITS
+            else if (pname == 0x0D31) *params = 16;    // GL_MAX_LIGHTS
+            else *params = 0;
+        }
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glGetString", [](uint32_t* a, int n) -> uint32_t {
+        static const char* vendor = "Android Emulator";
+        static const char* renderer = "NaviEmu GL Stub";
+        static const char* version = "OpenGL ES-CM 1.1";
+        static const char* extensions = "";
+        uint32_t name = a[0];
+        if (name == 0x1F00) return (uint32_t)(uintptr_t)vendor;    // GL_VENDOR
+        if (name == 0x1F01) return (uint32_t)(uintptr_t)renderer;  // GL_RENDERER
+        if (name == 0x1F02) return (uint32_t)(uintptr_t)version;   // GL_VERSION
+        if (name == 0x1F03) return (uint32_t)(uintptr_t)extensions; // GL_EXTENSIONS
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glHint", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glLightfv", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glLoadIdentity", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glLoadMatrixf", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glMaterialf", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glMaterialfv", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glMatrixMode", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glNormalPointer", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glOrthof", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glPopMatrix", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glPushMatrix", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glRotatef", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glScalef", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glScissor", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glShadeModel", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glStencilFunc", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glTexCoordPointer", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glTexEnvf", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glTexImage2D", [](uint32_t* a, int n) -> uint32_t {
+        if (gl_call_count++ < 50) LOGI("GL: glTexImage2D(target=0x%X, level=%d, %dx%d, fmt=0x%X)", a[0], a[1], a[3], a[4], a[6]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glTexParameterf", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glTexParameteri", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glTexSubImage2D", [](uint32_t* a, int n) -> uint32_t {
+        if (gl_call_count++ < 50) LOGI("GL: glTexSubImage2D(target=0x%X, level=%d, %d,%d %dx%d)", a[0], a[1], a[2], a[3], a[4], a[5]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glTranslatef", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glVertexPointer", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glViewport", [](uint32_t* a, int n) -> uint32_t {
+        if (gl_call_count++ < 50) LOGI("GL: glViewport(%d, %d, %d, %d)", a[0], a[1], a[2], a[3]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glPointSize", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("libGLES_CM.dll", "glDrawElements", [](uint32_t* a, int n) -> uint32_t {
+        if (++gl_call_count <= 50) LOGI("GL: glDrawElements(mode=0x%X, count=%d)", a[0], a[1]);
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glTexEnvi", [](uint32_t* a, int n) -> uint32_t { return 0; });
 }

@@ -64,6 +64,7 @@ private:
     void registerWindow();
     void registerComm();
     void registerMisc();
+    void registerOpenGL();
 
     PELoader& loader_;
     VirtualFS& vfs_;
