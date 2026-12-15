@@ -181,8 +181,8 @@ void WinCEApi::registerKernel() {
                 return 0; // WAIT_OBJECT_0
             }
             if (timeout_ms == 0xFFFFFFFF) {
-                // INFINITE wait — cap at 2 seconds to prevent deadlock
-                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(2000),
+                // INFINITE wait — cap at 50ms to prevent deadlock
+                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(50),
                     [&]{ return obj->signaled; });
                 if (!ok) return 0; // pretend signaled to avoid deadlock
             } else {
@@ -202,7 +202,7 @@ void WinCEApi::registerKernel() {
             }
             if (timeout_ms == 0) return 0x00000102;
             if (timeout_ms == 0xFFFFFFFF) {
-                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(2000),
+                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(50),
                     [&]{ return !obj->mutex_owned; });
                 if (!ok) { obj->mutex_owned = true; obj->owner_tid = tid; return 0; }
             } else {
@@ -233,7 +233,7 @@ void WinCEApi::registerKernel() {
                 if (obj->type == SyncObject::EVENT) {
                     std::unique_lock<std::mutex> lk(obj->mtx);
                     if (timeout_ms == 0xFFFFFFFF) {
-                        bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(2000),
+                        bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(50),
                             [&]{ return obj->signaled; });
                         (void)ok;
                     } else {
