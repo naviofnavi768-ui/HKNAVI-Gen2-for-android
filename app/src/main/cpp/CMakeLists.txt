@@ -8,12 +8,14 @@ add_library(naviemu SHARED
     vfs.cpp
     gps_bridge.cpp
     gl_bridge.cpp
+    gl_emu.cpp
 )
 
 target_link_libraries(naviemu
     android
     log
     EGL
+    GLESv1_CM
     GLESv2
     OpenSLES
 )
