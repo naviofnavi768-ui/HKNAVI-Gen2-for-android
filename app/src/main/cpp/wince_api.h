@@ -53,10 +53,13 @@ struct WinMsg {
 class VirtualFS;
 class GpsBridge;
 
+class GLEmu;
+
 class WinCEApi {
 public:
     WinCEApi(PELoader& loader, VirtualFS& vfs, GpsBridge& gps);
     void registerAll();
+    void setGLEmu(GLEmu* emu) { gl_emu_ = emu; }
 
 private:
     void registerKernel();
@@ -111,4 +114,6 @@ private:
     };
     std::mutex find_mutex_;
     std::unordered_map<uint32_t, std::shared_ptr<FindContext>> find_handles_;
+
+    GLEmu* gl_emu_ = nullptr;
 };
