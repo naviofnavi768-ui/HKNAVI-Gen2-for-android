@@ -14,7 +14,7 @@
 #include <pthread.h>
 #include <dirent.h>
 #include <sys/stat.h>
-#include <GLES/gl.h>
+#include "gles1_funcs.h"
 
 #define TAG "WinCEApi"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -2799,173 +2799,173 @@ void WinCEApi::registerOpenGL() {
     // After draw calls, we trigger pixel readback for display on the Android surface.
 
     L.registerApi("libGLES_CM.dll", "glAlphaFunc", [](uint32_t* a, int n) -> uint32_t {
-        glAlphaFunc(a[0], u2f(a[1])); return 0;
+        if (p_glAlphaFunc) p_glAlphaFunc(a[0], u2f(a[1])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glBindTexture", [](uint32_t* a, int n) -> uint32_t {
-        glBindTexture(a[0], a[1]); return 0;
+        if (p_glBindTexture) p_glBindTexture(a[0], a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glBlendFunc", [](uint32_t* a, int n) -> uint32_t {
-        glBlendFunc(a[0], a[1]); return 0;
+        if (p_glBlendFunc) p_glBlendFunc(a[0], a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glClear", [](uint32_t* a, int n) -> uint32_t {
-        glClear(a[0]); return 0;
+        if (p_glClear) p_glClear(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glClearColor", [](uint32_t* a, int n) -> uint32_t {
-        glClearColor(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])); return 0;
+        if (p_glClearColor) p_glClearColor(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glClearDepthf", [](uint32_t* a, int n) -> uint32_t {
-        glClearDepthf(u2f(a[0])); return 0;
+        if (p_glClearDepthf) p_glClearDepthf(u2f(a[0])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glColor4f", [](uint32_t* a, int n) -> uint32_t {
-        glColor4f(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])); return 0;
+        if (p_glColor4f) p_glColor4f(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glColor4ub", [](uint32_t* a, int n) -> uint32_t {
-        glColor4ub(a[0]&0xFF, a[1]&0xFF, a[2]&0xFF, a[3]&0xFF); return 0;
+        if (p_glColor4ub) p_glColor4ub(a[0]&0xFF, a[1]&0xFF, a[2]&0xFF, a[3]&0xFF); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glColorPointer", [](uint32_t* a, int n) -> uint32_t {
-        glColorPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]); return 0;
+        if (p_glColorPointer) p_glColorPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDeleteTextures", [](uint32_t* a, int n) -> uint32_t {
-        glDeleteTextures(a[0], (const GLuint*)(uintptr_t)a[1]); return 0;
+        if (p_glDeleteTextures) p_glDeleteTextures(a[0], (const GLuint1*)(uintptr_t)a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDepthFunc", [](uint32_t* a, int n) -> uint32_t {
-        glDepthFunc(a[0]); return 0;
+        if (p_glDepthFunc) p_glDepthFunc(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDepthMask", [](uint32_t* a, int n) -> uint32_t {
-        glDepthMask(a[0]); return 0;
+        if (p_glDepthMask) p_glDepthMask(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDepthRangef", [](uint32_t* a, int n) -> uint32_t {
-        glDepthRangef(u2f(a[0]), u2f(a[1])); return 0;
+        if (p_glDepthRangef) p_glDepthRangef(u2f(a[0]), u2f(a[1])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDisable", [](uint32_t* a, int n) -> uint32_t {
-        glDisable(a[0]); return 0;
+        if (p_glDisable) p_glDisable(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDisableClientState", [](uint32_t* a, int n) -> uint32_t {
-        glDisableClientState(a[0]); return 0;
+        if (p_glDisableClientState) p_glDisableClientState(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDrawArrays", [emu](uint32_t* a, int n) -> uint32_t {
-        glDrawArrays(a[0], a[1], a[2]);
+        if (p_glDrawArrays) p_glDrawArrays(a[0], a[1], a[2]);
         if (emu) emu->readbackIfNeeded();
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDrawElements", [emu](uint32_t* a, int n) -> uint32_t {
-        glDrawElements(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]);
+        if (p_glDrawElements) p_glDrawElements(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]);
         if (emu) emu->readbackIfNeeded();
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glEnable", [](uint32_t* a, int n) -> uint32_t {
-        glEnable(a[0]); return 0;
+        if (p_glEnable) p_glEnable(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glEnableClientState", [](uint32_t* a, int n) -> uint32_t {
-        glEnableClientState(a[0]); return 0;
+        if (p_glEnableClientState) p_glEnableClientState(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glFinish", [](uint32_t* a, int n) -> uint32_t {
-        glFinish(); return 0;
+        if (p_glFinish) p_glFinish(); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glFrustumf", [](uint32_t* a, int n) -> uint32_t {
-        glFrustumf(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5]));
+        if (p_glFrustumf) p_glFrustumf(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5]));
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glGenTextures", [](uint32_t* a, int n) -> uint32_t {
-        glGenTextures(a[0], (GLuint*)(uintptr_t)a[1]); return 0;
+        if (p_glGenTextures) p_glGenTextures(a[0], (GLuint1*)(uintptr_t)a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glGetError", [](uint32_t* a, int n) -> uint32_t {
-        return glGetError();
+        return p_glGetError ? p_glGetError() : 0;
     });
     L.registerApi("libGLES_CM.dll", "glGetFloatv", [](uint32_t* a, int n) -> uint32_t {
-        glGetFloatv(a[0], (GLfloat*)(uintptr_t)a[1]); return 0;
+        if (p_glGetFloatv) p_glGetFloatv(a[0], (GLfloat1*)(uintptr_t)a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glGetIntegerv", [](uint32_t* a, int n) -> uint32_t {
-        glGetIntegerv(a[0], (GLint*)(uintptr_t)a[1]); return 0;
+        if (p_glGetIntegerv) p_glGetIntegerv(a[0], (GLint1*)(uintptr_t)a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glGetString", [](uint32_t* a, int n) -> uint32_t {
-        return (uint32_t)(uintptr_t)glGetString(a[0]);
+        return p_glGetString ? (uint32_t)(uintptr_t)p_glGetString(a[0]) : 0;
     });
     L.registerApi("libGLES_CM.dll", "glHint", [](uint32_t* a, int n) -> uint32_t {
-        glHint(a[0], a[1]); return 0;
+        if (p_glHint) p_glHint(a[0], a[1]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glLightfv", [](uint32_t* a, int n) -> uint32_t {
-        glLightfv(a[0], a[1], (const GLfloat*)(uintptr_t)a[2]); return 0;
+        if (p_glLightfv) p_glLightfv(a[0], a[1], (const GLfloat1*)(uintptr_t)a[2]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glLoadIdentity", [](uint32_t* a, int n) -> uint32_t {
-        glLoadIdentity(); return 0;
+        if (p_glLoadIdentity) p_glLoadIdentity(); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glLoadMatrixf", [](uint32_t* a, int n) -> uint32_t {
-        glLoadMatrixf((const GLfloat*)(uintptr_t)a[0]); return 0;
+        if (p_glLoadMatrixf) p_glLoadMatrixf((const GLfloat1*)(uintptr_t)a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glMaterialf", [](uint32_t* a, int n) -> uint32_t {
-        glMaterialf(a[0], a[1], u2f(a[2])); return 0;
+        if (p_glMaterialf) p_glMaterialf(a[0], a[1], u2f(a[2])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glMaterialfv", [](uint32_t* a, int n) -> uint32_t {
-        glMaterialfv(a[0], a[1], (const GLfloat*)(uintptr_t)a[2]); return 0;
+        if (p_glMaterialfv) p_glMaterialfv(a[0], a[1], (const GLfloat1*)(uintptr_t)a[2]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glMatrixMode", [](uint32_t* a, int n) -> uint32_t {
-        glMatrixMode(a[0]); return 0;
+        if (p_glMatrixMode) p_glMatrixMode(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glNormalPointer", [](uint32_t* a, int n) -> uint32_t {
-        glNormalPointer(a[0], a[1], (const void*)(uintptr_t)a[2]); return 0;
+        if (p_glNormalPointer) p_glNormalPointer(a[0], a[1], (const void*)(uintptr_t)a[2]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glOrthof", [](uint32_t* a, int n) -> uint32_t {
-        glOrthof(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5]));
+        if (p_glOrthof) p_glOrthof(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5]));
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glPopMatrix", [](uint32_t* a, int n) -> uint32_t {
-        glPopMatrix(); return 0;
+        if (p_glPopMatrix) p_glPopMatrix(); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glPushMatrix", [](uint32_t* a, int n) -> uint32_t {
-        glPushMatrix(); return 0;
+        if (p_glPushMatrix) p_glPushMatrix(); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glRotatef", [](uint32_t* a, int n) -> uint32_t {
-        glRotatef(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])); return 0;
+        if (p_glRotatef) p_glRotatef(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glScalef", [](uint32_t* a, int n) -> uint32_t {
-        glScalef(u2f(a[0]), u2f(a[1]), u2f(a[2])); return 0;
+        if (p_glScalef) p_glScalef(u2f(a[0]), u2f(a[1]), u2f(a[2])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glScissor", [](uint32_t* a, int n) -> uint32_t {
-        glScissor(a[0], a[1], a[2], a[3]); return 0;
+        if (p_glScissor) p_glScissor(a[0], a[1], a[2], a[3]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glShadeModel", [](uint32_t* a, int n) -> uint32_t {
-        glShadeModel(a[0]); return 0;
+        if (p_glShadeModel) p_glShadeModel(a[0]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glStencilFunc", [](uint32_t* a, int n) -> uint32_t {
-        glStencilFunc(a[0], a[1], a[2]); return 0;
+        if (p_glStencilFunc) p_glStencilFunc(a[0], a[1], a[2]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexCoordPointer", [](uint32_t* a, int n) -> uint32_t {
-        glTexCoordPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]); return 0;
+        if (p_glTexCoordPointer) p_glTexCoordPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexEnvf", [](uint32_t* a, int n) -> uint32_t {
-        glTexEnvf(a[0], a[1], u2f(a[2])); return 0;
+        if (p_glTexEnvf) p_glTexEnvf(a[0], a[1], u2f(a[2])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexEnvi", [](uint32_t* a, int n) -> uint32_t {
-        glTexEnvi(a[0], a[1], a[2]); return 0;
+        if (p_glTexEnvi) p_glTexEnvi(a[0], a[1], a[2]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexImage2D", [](uint32_t* a, int n) -> uint32_t {
-        glTexImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+        if (p_glTexImage2D) p_glTexImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
                      (const void*)(uintptr_t)a[8]);
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexParameterf", [](uint32_t* a, int n) -> uint32_t {
-        glTexParameterf(a[0], a[1], u2f(a[2])); return 0;
+        if (p_glTexParameterf) p_glTexParameterf(a[0], a[1], u2f(a[2])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexParameteri", [](uint32_t* a, int n) -> uint32_t {
-        glTexParameteri(a[0], a[1], a[2]); return 0;
+        if (p_glTexParameteri) p_glTexParameteri(a[0], a[1], a[2]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTexSubImage2D", [](uint32_t* a, int n) -> uint32_t {
-        glTexSubImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+        if (p_glTexSubImage2D) p_glTexSubImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
                         (const void*)(uintptr_t)a[8]);
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glTranslatef", [](uint32_t* a, int n) -> uint32_t {
-        glTranslatef(u2f(a[0]), u2f(a[1]), u2f(a[2])); return 0;
+        if (p_glTranslatef) p_glTranslatef(u2f(a[0]), u2f(a[1]), u2f(a[2])); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glVertexPointer", [](uint32_t* a, int n) -> uint32_t {
-        glVertexPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]); return 0;
+        if (p_glVertexPointer) p_glVertexPointer(a[0], a[1], a[2], (const void*)(uintptr_t)a[3]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glViewport", [](uint32_t* a, int n) -> uint32_t {
-        glViewport(a[0], a[1], a[2], a[3]); return 0;
+        if (p_glViewport) p_glViewport(a[0], a[1], a[2], a[3]); return 0;
     });
     L.registerApi("libGLES_CM.dll", "glPointSize", [](uint32_t* a, int n) -> uint32_t {
-        glPointSize(u2f(a[0])); return 0;
+        if (p_glPointSize) p_glPointSize(u2f(a[0])); return 0;
     });
 
     // EGL stubs (navi may try to swap buffers)

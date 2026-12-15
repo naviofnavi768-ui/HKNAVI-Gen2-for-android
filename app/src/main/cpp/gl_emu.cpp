@@ -1,5 +1,5 @@
 #include "gl_emu.h"
-#include <GLES/gl.h>
+#include "gles1_funcs.h"
 #include <android/log.h>
 #include <cstring>
 
@@ -22,6 +22,11 @@ bool GLEmu::initContext(int width, int height) {
     width_ = width;
     height_ = height;
     pixel_buffer_.resize(width * height * 4);
+
+    if (!loadGLES1Functions()) {
+        LOGE("Failed to load GLES1 functions");
+        return false;
+    }
 
     display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display_ == EGL_NO_DISPLAY) {
@@ -81,29 +86,31 @@ bool GLEmu::initContext(int width, int height) {
         return false;
     }
 
+    const char* vendor = (const char*)p_glGetString(GL1_VENDOR);
+    const char* renderer = (const char*)p_glGetString(GL1_RENDERER);
+    const char* version = (const char*)p_glGetString(GL1_VERSION);
     LOGI("GL ES 1.1 context created: %dx%d", width, height);
-    LOGI("GL_VENDOR: %s", glGetString(GL_VENDOR));
-    LOGI("GL_RENDERER: %s", glGetString(GL_RENDERER));
-    LOGI("GL_VERSION: %s", glGetString(GL_VERSION));
+    LOGI("GL_VENDOR: %s", vendor ? vendor : "(null)");
+    LOGI("GL_RENDERER: %s", renderer ? renderer : "(null)");
+    LOGI("GL_VERSION: %s", version ? version : "(null)");
 
     last_readback_ = std::chrono::steady_clock::now();
     return true;
 }
 
 void GLEmu::readbackIfNeeded() {
-    if (!has_drawn_) return;
+    has_drawn_ = true;
     auto now = std::chrono::steady_clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_readback_).count();
     if (elapsed < 30) return;
-
     forceReadback();
 }
 
 void GLEmu::forceReadback() {
-    glFinish();
+    p_glFinish();
     {
         std::lock_guard<std::mutex> lk(pixel_mutex_);
-        glReadPixels(0, 0, width_, height_, GL_RGBA, GL_UNSIGNED_BYTE, pixel_buffer_.data());
+        p_glReadPixels(0, 0, width_, height_, GL1_RGBA, GL1_UNSIGNED_BYTE, pixel_buffer_.data());
     }
     frame_ready_.store(true, std::memory_order_release);
     last_readback_ = std::chrono::steady_clock::now();
