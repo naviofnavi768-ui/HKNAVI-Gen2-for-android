@@ -2865,7 +2865,7 @@ namespace gl1 {
     static V_uuf glTexEnvf;
     static V_uui glTexEnvi;
     static V_uuiiiiuuP glTexImage2D;
-    static V_uf glTexParameterf;
+    static V_uuf glTexParameterf;
     static V_uui glTexParameteri;
     static V_uiiiiiuuP glTexSubImage2D;
     static V_uuuP glVertexPointer;
@@ -2958,10 +2958,10 @@ void WinCEApi::registerOpenGL() {
         if (gl1::initContext()) {
             LOGI("GL ES 1.1 pbuffer context ready (%dx%d)", gl1::fb_w, gl1::fb_h);
         } else {
-            LOGE("GL ES 1.1 context creation failed");
+            LOGI("GL ES 1.1 context creation failed");
         }
     } else {
-        LOGE("Failed to load libGLESv1_CM.so via dlsym");
+        LOGI("Failed to load libGLESv1_CM.so via dlsym");
     }
 
 #define GL_FWD(name, call) \
