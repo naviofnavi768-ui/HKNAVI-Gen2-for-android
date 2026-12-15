@@ -102,4 +102,13 @@ private:
     std::mutex sync_map_mutex_;
     std::unordered_map<uint32_t, std::shared_ptr<SyncObject>> sync_objects_;
     std::shared_ptr<SyncObject> getSyncObject(uint32_t handle);
+
+    // FindFirstFile/FindNextFile state
+    struct FindContext {
+        std::vector<std::string> entries; // file names (narrow)
+        size_t index;
+        std::string dir_path; // resolved android dir path
+    };
+    std::mutex find_mutex_;
+    std::unordered_map<uint32_t, std::shared_ptr<FindContext>> find_handles_;
 };

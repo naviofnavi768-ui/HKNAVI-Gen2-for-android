@@ -12,6 +12,8 @@
 #include <cstdarg>
 #include <setjmp.h>
 #include <pthread.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 #define TAG "WinCEApi"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -444,8 +446,97 @@ void WinCEApi::registerFile() {
     });
 
     L.registerApi("coredll.dll", "FindFirstFileW", [this](uint32_t* a, int n) -> uint32_t {
-        LOGI("FindFirstFileW stub");
-        return INVALID_HANDLE_VALUE;
+        // a[0]=lpFileName (wide), a[1]=lpFindFileData
+        if (!a[0] || !a[1]) return INVALID_HANDLE_VALUE;
+        const char16_t* wpath = (const char16_t*)(uintptr_t)a[0];
+        std::string pattern;
+        for (const char16_t* p = wpath; *p; p++) pattern += (char)(*p & 0x7F);
+
+        // Resolve the directory part and extract the wildcard pattern
+        std::string dir_part, file_pattern;
+        size_t last_sep = pattern.find_last_of("\\/");
+        if (last_sep != std::string::npos) {
+            dir_part = pattern.substr(0, last_sep);
+            file_pattern = pattern.substr(last_sep + 1);
+        } else {
+            dir_part = ".";
+            file_pattern = pattern;
+        }
+        std::string real_dir = vfs_.resolve(dir_part);
+        LOGI("FindFirstFileW: '%s' → dir='%s' pattern='%s'", pattern.c_str(), real_dir.c_str(), file_pattern.c_str());
+
+        DIR* dp = opendir(real_dir.c_str());
+        if (!dp) {
+            LOGI("FindFirstFileW: opendir failed for '%s'", real_dir.c_str());
+            return INVALID_HANDLE_VALUE;
+        }
+
+        // Collect matching entries
+        auto ctx = std::make_shared<FindContext>();
+        ctx->dir_path = real_dir;
+        ctx->index = 0;
+        struct dirent* ent;
+        while ((ent = readdir(dp)) != nullptr) {
+            std::string name = ent->d_name;
+            if (name == "." || name == "..") continue;
+            // Simple wildcard matching: *.ext or *.*
+            bool match = false;
+            if (file_pattern == "*.*" || file_pattern == "*") {
+                match = true;
+            } else if (file_pattern.length() > 1 && file_pattern[0] == '*' && file_pattern[1] == '.') {
+                std::string ext = file_pattern.substr(1); // ".ext"
+                std::string name_lower = name;
+                std::string ext_lower = ext;
+                std::transform(name_lower.begin(), name_lower.end(), name_lower.begin(), ::tolower);
+                std::transform(ext_lower.begin(), ext_lower.end(), ext_lower.begin(), ::tolower);
+                if (name_lower.length() >= ext_lower.length() &&
+                    name_lower.substr(name_lower.length() - ext_lower.length()) == ext_lower) {
+                    match = true;
+                }
+            } else {
+                // Exact match (case-insensitive)
+                std::string name_lower = name, pat_lower = file_pattern;
+                std::transform(name_lower.begin(), name_lower.end(), name_lower.begin(), ::tolower);
+                std::transform(pat_lower.begin(), pat_lower.end(), pat_lower.begin(), ::tolower);
+                match = (name_lower == pat_lower);
+            }
+            if (match) ctx->entries.push_back(name);
+        }
+        closedir(dp);
+
+        if (ctx->entries.empty()) {
+            LOGI("FindFirstFileW: no matches");
+            return INVALID_HANDLE_VALUE;
+        }
+
+        LOGI("FindFirstFileW: %zu matches", ctx->entries.size());
+
+        // Fill WIN32_FIND_DATAW at a[1]
+        // Layout: DWORD attrs(+0), FILETIME x3(+4,+12,+20), DWORD sizeHi(+28), DWORD sizeLo(+32), DWORD oid(+36), WCHAR name[260](+40)
+        uint8_t* fd = (uint8_t*)(uintptr_t)a[1];
+        memset(fd, 0, 560);
+        const std::string& first = ctx->entries[0];
+        // Get file attributes
+        std::string full = real_dir + "/" + first;
+        struct stat st;
+        if (stat(full.c_str(), &st) == 0) {
+            *(uint32_t*)(fd + 0) = S_ISDIR(st.st_mode) ? 0x10 : 0x80;
+            *(uint32_t*)(fd + 32) = (uint32_t)(st.st_size & 0xFFFFFFFF);
+            *(uint32_t*)(fd + 28) = (uint32_t)(st.st_size >> 32);
+        } else {
+            *(uint32_t*)(fd + 0) = 0x80; // FILE_ATTRIBUTE_NORMAL
+        }
+        // Write filename as wide chars at offset 40
+        char16_t* wname = (char16_t*)(fd + 40);
+        for (size_t i = 0; i < first.length() && i < 259; i++) wname[i] = (char16_t)(unsigned char)first[i];
+        ctx->index = 1;
+
+        uint32_t handle = allocHandle();
+        {
+            std::lock_guard<std::mutex> lock(find_mutex_);
+            find_handles_[handle] = ctx;
+        }
+        return handle;
     });
 
     L.registerApi("coredll.dll", "GetFileAttributesW", [this](uint32_t* a, int n) -> uint32_t {
@@ -1972,11 +2063,38 @@ void WinCEApi::registerMisc() {
         if (a[1]) *(uint32_t*)(uintptr_t)a[1] = 0;
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "FindClose", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FindClose", [this](uint32_t* a, int n) -> uint32_t {
+        std::lock_guard<std::mutex> lock(find_mutex_);
+        find_handles_.erase(a[0]);
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "FindNextFileW", [](uint32_t* a, int n) -> uint32_t {
-        return 0; // no more files
+    L.registerApi("coredll.dll", "FindNextFileW", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0]=hFindFile, a[1]=lpFindFileData
+        if (!a[1]) return 0;
+        std::shared_ptr<FindContext> ctx;
+        {
+            std::lock_guard<std::mutex> lock(find_mutex_);
+            auto it = find_handles_.find(a[0]);
+            if (it == find_handles_.end()) return 0;
+            ctx = it->second;
+        }
+        if (ctx->index >= ctx->entries.size()) return 0;
+
+        const std::string& name = ctx->entries[ctx->index++];
+        uint8_t* fd = (uint8_t*)(uintptr_t)a[1];
+        memset(fd, 0, 560);
+        std::string full = ctx->dir_path + "/" + name;
+        struct stat st;
+        if (stat(full.c_str(), &st) == 0) {
+            *(uint32_t*)(fd + 0) = S_ISDIR(st.st_mode) ? 0x10 : 0x80;
+            *(uint32_t*)(fd + 32) = (uint32_t)(st.st_size & 0xFFFFFFFF);
+            *(uint32_t*)(fd + 28) = (uint32_t)(st.st_size >> 32);
+        } else {
+            *(uint32_t*)(fd + 0) = 0x80;
+        }
+        char16_t* wname = (char16_t*)(fd + 40);
+        for (size_t i = 0; i < name.length() && i < 259; i++) wname[i] = (char16_t)(unsigned char)name[i];
+        return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "ReleaseMutex", [](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
