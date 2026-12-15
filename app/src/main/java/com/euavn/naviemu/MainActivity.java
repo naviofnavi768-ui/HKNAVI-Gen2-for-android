@@ -175,6 +175,11 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private void initEngine() {
+        if (!NaviEngine.isLoaded()) {
+            statusText.setText("FATAL: Native library failed to load. Check logcat.");
+            Log.e(TAG, "Cannot init engine - native lib not loaded");
+            return;
+        }
         Log.i(TAG, "Initializing engine with path: " + dataPath);
 
         NaviEngine.nativeInit(dataPath);

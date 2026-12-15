@@ -17,6 +17,5 @@ target_link_libraries(naviemu
     log
     EGL
     GLESv2
-    dl
     OpenSLES
 )

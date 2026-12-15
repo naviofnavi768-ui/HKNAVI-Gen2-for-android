@@ -1,9 +1,21 @@
 package com.euavn.naviemu;
 
+import android.util.Log;
+
 public class NaviEngine {
+    private static boolean loaded = false;
+
     static {
-        System.loadLibrary("naviemu");
+        try {
+            System.loadLibrary("naviemu");
+            loaded = true;
+            Log.i("NaviEmu", "Native library loaded successfully");
+        } catch (UnsatisfiedLinkError e) {
+            Log.e("NaviEmu", "Failed to load native library: " + e.getMessage(), e);
+        }
     }
+
+    public static boolean isLoaded() { return loaded; }
 
     public static native void nativeInit(String dataPath);
     public static native void nativeStart(String exePath);
