@@ -24,6 +24,13 @@ HANDLE WinCEApi::allocHandle() {
     return next_handle_++;
 }
 
+std::shared_ptr<WinCEApi::SyncObject> WinCEApi::getSyncObject(uint32_t handle) {
+    std::lock_guard<std::mutex> lk(sync_map_mutex_);
+    auto it = sync_objects_.find(handle);
+    if (it != sync_objects_.end()) return it->second;
+    return nullptr;
+}
+
 void WinCEApi::registerAll() {
     registerKernel();
     registerFile();
@@ -119,34 +126,152 @@ void WinCEApi::registerKernel() {
     });
 
     L.registerApi("coredll.dll", "CreateEventW", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
+        // a[1] = bManualReset, a[2] = bInitialState
+        uint32_t handle = allocHandle();
+        auto obj = std::make_shared<SyncObject>();
+        obj->type = SyncObject::EVENT;
+        obj->manual_reset = (a[1] != 0);
+        obj->signaled = (a[2] != 0);
+        obj->mutex_owned = false;
+        obj->owner_tid = 0;
+        {
+            std::lock_guard<std::mutex> lk(sync_map_mutex_);
+            sync_objects_[handle] = obj;
+        }
+        LOGI("CreateEventW: handle=0x%X manual=%d initial=%d", handle, a[1], a[2]);
+        return handle;
     });
 
-    L.registerApi("coredll.dll", "SetEvent", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetEvent", [this](uint32_t* a, int n) -> uint32_t {
+        auto obj = getSyncObject(a[0]);
+        if (!obj || obj->type != SyncObject::EVENT) return TRUE_VAL;
+        {
+            std::lock_guard<std::mutex> lk(obj->mtx);
+            obj->signaled = true;
+        }
+        if (obj->manual_reset)
+            obj->cv.notify_all();
+        else
+            obj->cv.notify_one();
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "ResetEvent", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ResetEvent", [this](uint32_t* a, int n) -> uint32_t {
+        auto obj = getSyncObject(a[0]);
+        if (!obj || obj->type != SyncObject::EVENT) return TRUE_VAL;
+        std::lock_guard<std::mutex> lk(obj->mtx);
+        obj->signaled = false;
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "WaitForSingleObject", [](uint32_t* a, int n) -> uint32_t {
-        return 0; // WAIT_OBJECT_0
-    });
-
-    L.registerApi("coredll.dll", "WaitForMultipleObjects", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "WaitForSingleObject", [this](uint32_t* a, int n) -> uint32_t {
+        uint32_t handle = a[0];
+        uint32_t timeout_ms = a[1]; // INFINITE = 0xFFFFFFFF
+        auto obj = getSyncObject(handle);
+        if (!obj) {
+            // Unknown handle — return immediately (backward compat)
+            return 0; // WAIT_OBJECT_0
+        }
+        if (obj->type == SyncObject::EVENT) {
+            std::unique_lock<std::mutex> lk(obj->mtx);
+            if (timeout_ms == 0) {
+                // Non-blocking check
+                if (!obj->signaled) return 0x00000102; // WAIT_TIMEOUT
+                if (!obj->manual_reset) obj->signaled = false;
+                return 0; // WAIT_OBJECT_0
+            }
+            if (timeout_ms == 0xFFFFFFFF) {
+                // INFINITE wait
+                obj->cv.wait(lk, [&]{ return obj->signaled; });
+            } else {
+                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                    [&]{ return obj->signaled; });
+                if (!ok) return 0x00000102; // WAIT_TIMEOUT
+            }
+            if (!obj->manual_reset) obj->signaled = false;
+            return 0; // WAIT_OBJECT_0
+        } else if (obj->type == SyncObject::MUTEX) {
+            std::unique_lock<std::mutex> lk(obj->mtx);
+            uint32_t tid = (uint32_t)pthread_self();
+            if (!obj->mutex_owned || obj->owner_tid == tid) {
+                obj->mutex_owned = true;
+                obj->owner_tid = tid;
+                return 0;
+            }
+            if (timeout_ms == 0) return 0x00000102;
+            if (timeout_ms == 0xFFFFFFFF) {
+                obj->cv.wait(lk, [&]{ return !obj->mutex_owned; });
+            } else {
+                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                    [&]{ return !obj->mutex_owned; });
+                if (!ok) return 0x00000102;
+            }
+            obj->mutex_owned = true;
+            obj->owner_tid = tid;
+            return 0;
+        }
         return 0;
     });
 
-    L.registerApi("coredll.dll", "CloseHandle", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "WaitForMultipleObjects", [this](uint32_t* a, int n) -> uint32_t {
+        // Simplified: wait for first object only
+        uint32_t count = a[0];
+        uint32_t* handles = (uint32_t*)(uintptr_t)a[1];
+        uint32_t waitAll = a[2];
+        uint32_t timeout_ms = a[3];
+        if (count > 0 && handles) {
+            uint32_t args[2] = {handles[0], timeout_ms};
+            // Just wait on the first handle for now
+            auto obj = getSyncObject(handles[0]);
+            if (obj) {
+                uint32_t wArgs[2] = {handles[0], timeout_ms};
+                // Inline wait logic for first object
+                if (obj->type == SyncObject::EVENT) {
+                    std::unique_lock<std::mutex> lk(obj->mtx);
+                    if (timeout_ms == 0xFFFFFFFF) {
+                        obj->cv.wait(lk, [&]{ return obj->signaled; });
+                    } else {
+                        bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                            [&]{ return obj->signaled; });
+                        if (!ok) return 0x00000102;
+                    }
+                    if (!obj->manual_reset) obj->signaled = false;
+                }
+            }
+        }
+        return 0;
+    });
+
+    L.registerApi("coredll.dll", "CloseHandle", [this](uint32_t* a, int n) -> uint32_t {
+        std::lock_guard<std::mutex> lk(sync_map_mutex_);
+        sync_objects_.erase(a[0]);
         return TRUE_VAL;
     });
 
     L.registerApi("coredll.dll", "CreateMutexW", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
+        uint32_t handle = allocHandle();
+        auto obj = std::make_shared<SyncObject>();
+        obj->type = SyncObject::MUTEX;
+        obj->signaled = false;
+        obj->manual_reset = false;
+        obj->mutex_owned = (a[1] != 0); // bInitialOwner
+        obj->owner_tid = obj->mutex_owned ? (uint32_t)pthread_self() : 0;
+        {
+            std::lock_guard<std::mutex> lk(sync_map_mutex_);
+            sync_objects_[handle] = obj;
+        }
+        return handle;
     });
 
-    L.registerApi("coredll.dll", "ReleaseMutex", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ReleaseMutex", [this](uint32_t* a, int n) -> uint32_t {
+        auto obj = getSyncObject(a[0]);
+        if (!obj || obj->type != SyncObject::MUTEX) return TRUE_VAL;
+        {
+            std::lock_guard<std::mutex> lk(obj->mtx);
+            obj->mutex_owned = false;
+            obj->owner_tid = 0;
+        }
+        obj->cv.notify_one();
         return TRUE_VAL;
     });
 
@@ -2119,7 +2244,32 @@ void WinCEApi::registerMisc() {
         LOGW("RaiseException: code=0x%X flags=0x%X", a[0], a[1]);
         return 0;
     });
-    L.registerApi("coredll.dll", "EventModify", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "EventModify", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0] = handle, a[1] = action (1=SET, 2=RESET, 3=PULSE)
+        auto obj = getSyncObject(a[0]);
+        if (!obj || obj->type != SyncObject::EVENT) return TRUE_VAL;
+        uint32_t action = a[1];
+        if (action == 1) { // EVENT_SET
+            {
+                std::lock_guard<std::mutex> lk(obj->mtx);
+                obj->signaled = true;
+            }
+            if (obj->manual_reset) obj->cv.notify_all();
+            else obj->cv.notify_one();
+        } else if (action == 2) { // EVENT_RESET
+            std::lock_guard<std::mutex> lk(obj->mtx);
+            obj->signaled = false;
+        } else if (action == 3) { // EVENT_PULSE
+            {
+                std::lock_guard<std::mutex> lk(obj->mtx);
+                obj->signaled = true;
+            }
+            obj->cv.notify_all();
+            {
+                std::lock_guard<std::mutex> lk(obj->mtx);
+                obj->signaled = false;
+            }
+        }
         return TRUE_VAL;
     });
 

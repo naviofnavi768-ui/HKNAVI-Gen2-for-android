@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <vector>
 #include <mutex>
+#include <condition_variable>
 #include <atomic>
 #include <chrono>
 #include <pthread.h>
@@ -87,4 +88,18 @@ private:
     // Timers
     std::mutex timer_mutex_;
     std::vector<WinTimer> timers_;
+
+    // Synchronization objects (Events and Mutexes)
+    struct SyncObject {
+        enum Type { EVENT, MUTEX } type;
+        std::mutex mtx;
+        std::condition_variable cv;
+        bool signaled;       // for events
+        bool manual_reset;   // for manual-reset events
+        bool mutex_owned;    // for mutexes
+        uint32_t owner_tid;  // mutex owner thread
+    };
+    std::mutex sync_map_mutex_;
+    std::unordered_map<uint32_t, std::shared_ptr<SyncObject>> sync_objects_;
+    std::shared_ptr<SyncObject> getSyncObject(uint32_t handle);
 };
