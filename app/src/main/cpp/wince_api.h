@@ -1,6 +1,7 @@
 #pragma once
 #include "pe_loader.h"
-#include "gl_emu.h"
+
+class GLEmu;
 #include <string>
 #include <unordered_map>
 #include <vector>

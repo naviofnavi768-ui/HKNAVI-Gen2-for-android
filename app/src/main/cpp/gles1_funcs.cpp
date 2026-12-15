@@ -1,4 +1,6 @@
 #include "gles1_funcs.h"
+#include <dlfcn.h>
+#include <android/log.h>
 
 #define TAG "GLES1"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)

@@ -1,5 +1,4 @@
 #pragma once
-#include <EGL/egl.h>
 #include <cstdint>
 #include <mutex>
 #include <atomic>
@@ -16,15 +15,17 @@ public:
     void forceReadback();
 
     bool getFrame(uint8_t* out, int* w, int* h);
+    bool isReady() const { return context_ready_; }
 
     int getWidth() const { return width_; }
     int getHeight() const { return height_; }
 
 private:
     int width_ = 800, height_ = 480;
-    EGLDisplay display_ = EGL_NO_DISPLAY;
-    EGLContext context_ = EGL_NO_CONTEXT;
-    EGLSurface surface_ = EGL_NO_SURFACE;
+    void* display_ = nullptr;
+    void* context_ = nullptr;
+    void* surface_ = nullptr;
+    bool context_ready_ = false;
 
     std::mutex pixel_mutex_;
     std::vector<uint8_t> pixel_buffer_;

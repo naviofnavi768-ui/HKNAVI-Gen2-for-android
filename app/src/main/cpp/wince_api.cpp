@@ -1,4 +1,5 @@
 #include "wince_api.h"
+#include "gl_emu.h"
 #include "vfs.h"
 #include "gps_bridge.h"
 #include <android/log.h>

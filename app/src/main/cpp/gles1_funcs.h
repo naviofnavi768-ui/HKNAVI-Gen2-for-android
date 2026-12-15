@@ -1,7 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <dlfcn.h>
-#include <android/log.h>
 
 // OpenGL ES 1.1 type definitions (avoid including GLES/gl.h to prevent symbol conflicts with GLESv2)
 typedef unsigned int GLenum1;
