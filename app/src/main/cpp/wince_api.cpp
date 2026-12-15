@@ -1659,15 +1659,98 @@ void WinCEApi::registerMisc() {
         return ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) ? 1 : 0;
     });
 
-    // sprintf / printf family
-    L.registerApi("coredll.dll", "sprintf", [](uint32_t* a, int n) -> uint32_t {
-        // Can't forward varargs through thunk; write empty string
-        if (a[0]) *(char*)(uintptr_t)a[0] = 0;
-        return 0;
+    // sprintf / printf family — format string parsing for narrow strings
+    // Helper: parse narrow format string with args from thunk array
+    auto narrow_sprintf_impl = [](char* dst, int max_len, const char* fmt, uint32_t* va, int va_count) -> int {
+        int di = 0, ai = 0;
+        for (int fi = 0; fmt[fi] && di < max_len - 1; fi++) {
+            if (fmt[fi] != '%') { dst[di++] = fmt[fi]; continue; }
+            fi++;
+            // flags
+            while (fmt[fi] == '-' || fmt[fi] == '+' || fmt[fi] == ' ' || fmt[fi] == '0' || fmt[fi] == '#') fi++;
+            // width
+            int width = 0;
+            if (fmt[fi] == '*') { width = (int)va[ai++]; fi++; }
+            else while (fmt[fi] >= '0' && fmt[fi] <= '9') { width = width*10 + (fmt[fi]-'0'); fi++; }
+            // precision
+            int prec = -1;
+            if (fmt[fi] == '.') {
+                fi++; prec = 0;
+                if (fmt[fi] == '*') { prec = (int)va[ai++]; fi++; }
+                else while (fmt[fi] >= '0' && fmt[fi] <= '9') { prec = prec*10 + (fmt[fi]-'0'); fi++; }
+            }
+            // length
+            bool is_long = false;
+            if (fmt[fi] == 'l') { is_long = true; fi++; if (fmt[fi] == 'l') fi++; }
+            else if (fmt[fi] == 'h') { fi++; if (fmt[fi] == 'h') fi++; }
+
+            char spec = fmt[fi];
+            if (ai >= va_count && spec != '%') break;
+            char tmp[64];
+            if (spec == 'd' || spec == 'i') {
+                snprintf(tmp, sizeof(tmp), "%d", (int)va[ai++]);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == 'u') {
+                snprintf(tmp, sizeof(tmp), "%u", (unsigned)va[ai++]);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == 'x') {
+                snprintf(tmp, sizeof(tmp), "%x", (unsigned)va[ai++]);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == 'X') {
+                snprintf(tmp, sizeof(tmp), "%X", (unsigned)va[ai++]);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == 'o') {
+                snprintf(tmp, sizeof(tmp), "%o", (unsigned)va[ai++]);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
+                // double takes 2 uint32_t slots (ARM soft-float)
+                union { double d; uint32_t u[2]; } dv;
+                dv.u[0] = va[ai]; dv.u[1] = (ai+1 < va_count) ? va[ai+1] : 0;
+                ai += 2;
+                if (prec >= 0) snprintf(tmp, sizeof(tmp), "%.*f", prec, dv.d);
+                else snprintf(tmp, sizeof(tmp), "%f", dv.d);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == 's') {
+                const char* s = (const char*)(uintptr_t)va[ai++];
+                if (s) {
+                    int slen = strlen(s);
+                    int out = (prec >= 0 && prec < slen) ? prec : slen;
+                    for (int k = 0; k < out && di < max_len-1; k++) dst[di++] = s[k];
+                }
+            } else if (spec == 'c') {
+                dst[di++] = (char)(va[ai++] & 0xFF);
+            } else if (spec == 'p') {
+                snprintf(tmp, sizeof(tmp), "%x", va[ai++]);
+                for (int k = 0; tmp[k] && di < max_len-1; k++) dst[di++] = tmp[k];
+            } else if (spec == '%') {
+                dst[di++] = '%';
+            } else {
+                dst[di++] = '%'; if (di < max_len-1) dst[di++] = spec; ai++;
+            }
+        }
+        dst[di] = 0;
+        return di;
+    };
+
+    L.registerApi("coredll.dll", "sprintf", [narrow_sprintf_impl](uint32_t* a, int n) -> uint32_t {
+        if (!a[0] || !a[1]) return 0;
+        return narrow_sprintf_impl((char*)(uintptr_t)a[0], 4096,
+                                   (const char*)(uintptr_t)a[1], &a[2], 6);
     });
     L.registerApi("coredll.dll", "vsprintf", [](uint32_t* a, int n) -> uint32_t {
-        if (a[0]) *(char*)(uintptr_t)a[0] = 0;
+        if (!a[0] || !a[1]) return 0;
+        char* buf = (char*)(uintptr_t)a[0];
+        const char* fmt = (const char*)(uintptr_t)a[1];
+#if defined(__arm__)
+        // On ARM32 va_list is char*; a[2] is the va_list pointer from WinCE code
+        va_list ap;
+        __builtin_memcpy(&ap, &a[2], sizeof(va_list));
+        int ret = vsnprintf(buf, 4096, fmt, ap);
+        return ret >= 0 ? ret : 0;
+#else
+        buf[0] = 0;
         return 0;
+#endif
     });
     L.registerApi("coredll.dll", "swprintf", [](uint32_t* a, int n) -> uint32_t {
         if (a[0]) *(char16_t*)(uintptr_t)a[0] = 0;
@@ -1682,7 +1765,63 @@ void WinCEApi::registerMisc() {
         return 0;
     });
     L.registerApi("coredll.dll", "sscanf", [](uint32_t* a, int n) -> uint32_t {
-        return 0;
+        if (!a[0] || !a[1]) return 0;
+        const char* str = (const char*)(uintptr_t)a[0];
+        const char* fmt = (const char*)(uintptr_t)a[1];
+        // Simple sscanf: handle %d and %s only
+        int matched = 0, si = 0, fi = 0, ai = 2;
+        while (fmt[fi] && ai < 8) {
+            if (fmt[fi] == ' ' || fmt[fi] == '\t') { fi++; while (str[si]==' '||str[si]=='\t') si++; continue; }
+            if (fmt[fi] != '%') { if (str[si] == fmt[fi]) { si++; fi++; } else break; continue; }
+            fi++;
+            if (fmt[fi] == 'd' || fmt[fi] == 'i') {
+                fi++; int val = 0, neg = 0;
+                while (str[si]==' ') si++;
+                if (str[si]=='-') { neg=1; si++; } else if (str[si]=='+') si++;
+                if (str[si] < '0' || str[si] > '9') break;
+                while (str[si] >= '0' && str[si] <= '9') val = val*10 + (str[si++]-'0');
+                if (neg) val = -val;
+                *(int*)(uintptr_t)a[ai++] = val;
+                matched++;
+            } else if (fmt[fi] == 'u') {
+                fi++; unsigned val = 0;
+                while (str[si]==' ') si++;
+                if (str[si] < '0' || str[si] > '9') break;
+                while (str[si] >= '0' && str[si] <= '9') val = val*10 + (str[si++]-'0');
+                *(unsigned*)(uintptr_t)a[ai++] = val;
+                matched++;
+            } else if (fmt[fi] == 'x' || fmt[fi] == 'X') {
+                fi++; unsigned val = 0;
+                while (str[si]==' ') si++;
+                while ((str[si]>='0'&&str[si]<='9')||(str[si]>='a'&&str[si]<='f')||(str[si]>='A'&&str[si]<='F')) {
+                    char c = str[si++];
+                    val = val*16 + ((c>='a') ? c-'a'+10 : (c>='A') ? c-'A'+10 : c-'0');
+                }
+                *(unsigned*)(uintptr_t)a[ai++] = val;
+                matched++;
+            } else if (fmt[fi] == 'f' || fmt[fi] == 'l') {
+                if (fmt[fi] == 'l') fi++; // skip 'l' in %lf
+                fi++;
+                while (str[si]==' ') si++;
+                char* end = nullptr;
+                double val = strtod(str + si, &end);
+                if (end == str + si) break;
+                si = (int)(end - str);
+                *(double*)(uintptr_t)a[ai] = val; ai += 2; // double takes 2 slots
+                matched++;
+            } else if (fmt[fi] == 's') {
+                fi++; char* out = (char*)(uintptr_t)a[ai++];
+                while (str[si]==' '||str[si]=='\t') si++;
+                int k = 0;
+                while (str[si] && str[si]!=' ' && str[si]!='\t' && str[si]!='\n') out[k++] = str[si++];
+                out[k] = 0;
+                matched++;
+            } else if (fmt[fi] == 'c') {
+                fi++; *(char*)(uintptr_t)a[ai++] = str[si++];
+                matched++;
+            } else { fi++; ai++; }
+        }
+        return matched;
     });
 
     // File I/O (C runtime)
@@ -2125,7 +2264,67 @@ void WinCEApi::registerMisc() {
         return a[1];
     });
     L.registerApi("coredll.dll", "fscanf", [](uint32_t* a, int n) -> uint32_t {
-        return 0; // stub — varargs can't be forwarded
+        // a[0]=FILE*, a[1]=fmt, a[2..7]=output ptrs
+        FILE* fp = (FILE*)(uintptr_t)a[0];
+        const char* fmt = (const char*)(uintptr_t)a[1];
+        if (!fp || !fmt) return 0;
+        // Read a line from file, then sscanf-style parse
+        char line[1024];
+        if (!fgets(line, sizeof(line), fp)) return (uint32_t)EOF;
+        // Simple parse: handle %d, %s, %f, %x, %c, %[^...]
+        int matched = 0, si = 0, fi = 0, ai = 2;
+        while (fmt[fi] && ai < 8) {
+            if (fmt[fi] == ' ' || fmt[fi] == '\t' || fmt[fi] == '\n') {
+                fi++; while (line[si]==' '||line[si]=='\t'||line[si]=='\n'||line[si]=='\r') si++;
+                continue;
+            }
+            if (fmt[fi] != '%') { if (line[si] == fmt[fi]) { si++; fi++; } else break; continue; }
+            fi++;
+            // skip width
+            while (fmt[fi] >= '0' && fmt[fi] <= '9') fi++;
+            if (fmt[fi] == 'd' || fmt[fi] == 'i') {
+                fi++; while(line[si]==' ') si++;
+                int val = 0, neg = 0;
+                if (line[si]=='-') { neg=1; si++; }
+                if (line[si] < '0' || line[si] > '9') break;
+                while (line[si]>='0'&&line[si]<='9') val = val*10+(line[si++]-'0');
+                if (neg) val = -val;
+                *(int*)(uintptr_t)a[ai++] = val;
+                matched++;
+            } else if (fmt[fi] == 'u') {
+                fi++; while(line[si]==' ') si++;
+                unsigned val = 0;
+                if (line[si] < '0' || line[si] > '9') break;
+                while (line[si]>='0'&&line[si]<='9') val = val*10+(line[si++]-'0');
+                *(unsigned*)(uintptr_t)a[ai++] = val;
+                matched++;
+            } else if (fmt[fi] == 's') {
+                fi++; char* out = (char*)(uintptr_t)a[ai++];
+                while (line[si]==' '||line[si]=='\t') si++;
+                int k = 0;
+                while (line[si]&&line[si]!=' '&&line[si]!='\t'&&line[si]!='\n'&&line[si]!='\r') out[k++] = line[si++];
+                out[k] = 0;
+                matched++;
+            } else if (fmt[fi] == 'f') {
+                fi++; while(line[si]==' ') si++;
+                char* end = nullptr;
+                double val = strtod(line+si, &end);
+                if (end == line+si) break;
+                si = (int)(end - line);
+                *(float*)(uintptr_t)a[ai++] = (float)val;
+                matched++;
+            } else if (fmt[fi] == 'x' || fmt[fi] == 'X') {
+                fi++; while(line[si]==' ') si++;
+                unsigned val = 0;
+                while ((line[si]>='0'&&line[si]<='9')||(line[si]>='a'&&line[si]<='f')||(line[si]>='A'&&line[si]<='F')) {
+                    char c = line[si++];
+                    val = val*16+((c>='a')?c-'a'+10:(c>='A')?c-'A'+10:c-'0');
+                }
+                *(unsigned*)(uintptr_t)a[ai++] = val;
+                matched++;
+            } else { fi++; ai++; }
+        }
+        return matched;
     });
     L.registerApi("coredll.dll", "_msize", [](uint32_t* a, int n) -> uint32_t {
         // Returns size of malloc block — not portable, return 0
