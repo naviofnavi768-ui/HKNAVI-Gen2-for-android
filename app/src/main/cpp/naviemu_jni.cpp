@@ -414,6 +414,8 @@ Java_com_euavn_naviemu_NaviEngine_nativeInit(JNIEnv* env, jobject thiz,
     g_vfs->addMount("\\windows", data_dir + "/DiskA/windows");
     g_vfs->addMount("\\Windows", data_dir + "/DiskA/windows");
     g_vfs->addMount("\\USER", data_dir + "/USER");
+    g_vfs->addMount("D:", data_dir + "/DiskA");
+    g_vfs->addMount("D:\\", data_dir + "/DiskA");
 
     g_gps = new GpsBridge();
     g_gl = new GLBridge();

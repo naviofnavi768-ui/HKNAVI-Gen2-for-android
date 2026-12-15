@@ -23,7 +23,14 @@ extern "C" __attribute__((used))
 uint32_t wince_api_dispatch(uint32_t slot, uint32_t* args) {
     if (slot < MAX_DISPATCH_SLOTS && g_dispatch_table[slot]) {
         static int call_count = 0;
-        if (++call_count <= 500 || (call_count % 10000) == 0) {
+        static bool slot_seen[MAX_DISPATCH_SLOTS] = {};
+        call_count++;
+        if (!slot_seen[slot]) {
+            slot_seen[slot] = true;
+            LOGI("FIRST CALL slot %u: %s (at total=%d)", slot,
+                 g_dispatch_names[slot] ? g_dispatch_names[slot] : "?", call_count);
+        }
+        if (call_count <= 100 || (call_count % 50000) == 0) {
             LOGI("API call slot %u: %s (total=%d)", slot,
                  g_dispatch_names[slot] ? g_dispatch_names[slot] : "?", call_count);
         }

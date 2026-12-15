@@ -819,12 +819,30 @@ void WinCEApi::registerMisc() {
     });
 
     // Registry stubs
-    L.registerApi("coredll.dll", "RegOpenKeyExW", [](uint32_t* a, int n) -> uint32_t {
-        return 2; // ERROR_FILE_NOT_FOUND
+    L.registerApi("coredll.dll", "RegOpenKeyExW", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0]=hKey, a[1]=lpSubKey, a[2]=ulOptions, a[3]=samDesired, a[4]=phkResult
+        std::string subkey;
+        if (a[1]) {
+            const char16_t* w = (const char16_t*)(uintptr_t)a[1];
+            for (const char16_t* p = w; *p; p++) subkey += (char)(*p & 0x7F);
+        }
+        uint32_t handle = allocHandle();
+        if (a[4]) *(uint32_t*)(uintptr_t)a[4] = handle;
+        static int reg_log_count = 0;
+        if (++reg_log_count <= 50) LOGI("RegOpenKeyExW: '%s' → handle=0x%X", subkey.c_str(), handle);
+        return 0; // ERROR_SUCCESS
     });
 
     L.registerApi("coredll.dll", "RegQueryValueExW", [](uint32_t* a, int n) -> uint32_t {
-        return 2;
+        // a[0]=hKey, a[1]=lpValueName, a[2]=reserved, a[3]=lpType, a[4]=lpData, a[5]=lpcbData
+        std::string valname;
+        if (a[1]) {
+            const char16_t* w = (const char16_t*)(uintptr_t)a[1];
+            for (const char16_t* p = w; *p; p++) valname += (char)(*p & 0x7F);
+        }
+        static int rq_log_count = 0;
+        if (++rq_log_count <= 50) LOGI("RegQueryValueExW: name='%s'", valname.c_str());
+        return 2; // ERROR_FILE_NOT_FOUND - value not found but key opened OK
     });
 
     L.registerApi("coredll.dll", "RegCloseKey", [](uint32_t* a, int n) -> uint32_t {
@@ -835,18 +853,61 @@ void WinCEApi::registerMisc() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "RegCreateKeyExW", [](uint32_t* a, int n) -> uint32_t {
-        // a[8] = phkResult
-        if (n > 8 && a[8]) *(uint32_t*)(uintptr_t)a[8] = 0xBEEF;
+    L.registerApi("coredll.dll", "RegCreateKeyExW", [this](uint32_t* a, int n) -> uint32_t {
+        // a[0]=hKey, a[1]=lpSubKey ... a[8]=phkResult, a[9]=lpdwDisposition
+        uint32_t handle = allocHandle();
+        if (n > 8 && a[8]) *(uint32_t*)(uintptr_t)a[8] = handle;
+        if (n > 9 && a[9]) *(uint32_t*)(uintptr_t)a[9] = 1; // REG_CREATED_NEW_KEY
         return 0;
     });
 
     // --- Additional kernel APIs ---
 
     L.registerApi("coredll.dll", "wsprintfW", [](uint32_t* a, int n) -> uint32_t {
-        // Can't really implement varargs through thunk; just write empty string
-        if (a[0]) *(uint16_t*)(uintptr_t)a[0] = 0;
-        return 0;
+        if (!a[0] || !a[1]) return 0;
+        char16_t* dst = (char16_t*)(uintptr_t)a[0];
+        const char16_t* fmt = (const char16_t*)(uintptr_t)a[1];
+        int di = 0, ai = 2;
+        for (int fi = 0; fmt[fi] && di < 1023; fi++) {
+            if (fmt[fi] != '%') { dst[di++] = fmt[fi]; continue; }
+            fi++;
+            // skip flags/width/precision
+            while (fmt[fi] == '-' || fmt[fi] == '+' || fmt[fi] == ' ' || fmt[fi] == '0' || fmt[fi] == '#') fi++;
+            while (fmt[fi] >= '0' && fmt[fi] <= '9') fi++;
+            if (fmt[fi] == '.') { fi++; while (fmt[fi] >= '0' && fmt[fi] <= '9') fi++; }
+            // length prefix
+            bool is_long = false;
+            if (fmt[fi] == 'l') { is_long = true; fi++; }
+            char spec = (char)(fmt[fi] & 0x7F);
+            if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'x' || spec == 'X') {
+                char tmp[32]; int val = (int)a[ai++];
+                if (spec == 'x') snprintf(tmp, sizeof(tmp), "%x", (unsigned)val);
+                else if (spec == 'X') snprintf(tmp, sizeof(tmp), "%X", (unsigned)val);
+                else if (spec == 'u') snprintf(tmp, sizeof(tmp), "%u", (unsigned)val);
+                else snprintf(tmp, sizeof(tmp), "%d", val);
+                for (int k = 0; tmp[k] && di < 1023; k++) dst[di++] = tmp[k];
+            } else if (spec == 's') {
+                if (is_long || spec == 'S') {
+                    const char16_t* ws = (const char16_t*)(uintptr_t)a[ai++];
+                    if (ws) for (int k = 0; ws[k] && di < 1023; k++) dst[di++] = ws[k];
+                } else {
+                    const char* s = (const char*)(uintptr_t)a[ai++];
+                    if (s) for (int k = 0; s[k] && di < 1023; k++) dst[di++] = (char16_t)s[k];
+                }
+            } else if (spec == 'S') {
+                // %S in WinCE wsprintfW = narrow string
+                const char* s = (const char*)(uintptr_t)a[ai++];
+                if (s) for (int k = 0; s[k] && di < 1023; k++) dst[di++] = (char16_t)s[k];
+            } else if (spec == 'c') {
+                dst[di++] = (char16_t)(a[ai++] & 0xFFFF);
+            } else if (spec == '%') {
+                dst[di++] = '%';
+            } else {
+                dst[di++] = '%'; dst[di++] = fmt[fi]; ai++;
+            }
+        }
+        dst[di] = 0;
+        return di;
     });
 
     L.registerApi("coredll.dll", "wvsprintfW", [](uint32_t* a, int n) -> uint32_t {
