@@ -522,17 +522,6 @@ const std::unordered_map<uint32_t, std::string>& PELoader::ordinalNames(const st
                 {127,"glTranslatef"},{128,"glVertexPointer"},
                 {130,"glViewport"},{131,"glPointSize"},
                 {141,"glDrawElements"},{149,"glTexEnvi"},
-                // EGL functions in WinCE libGLES_CM.dll
-                {200,"eglGetDisplay"},{201,"eglInitialize"},{202,"eglTerminate"},
-                {203,"eglQueryString"},{204,"eglGetConfigs"},{205,"eglChooseConfig"},
-                {206,"eglGetConfigAttrib"},{207,"eglCreateWindowSurface"},
-                {208,"eglCreatePbufferSurface"},{209,"eglCreatePixmapSurface"},
-                {210,"eglDestroySurface"},{211,"eglCreateContext"},
-                {212,"eglDestroyContext"},{213,"eglMakeCurrent"},
-                {214,"eglSwapBuffers"},{215,"eglGetError"},
-                {216,"eglGetCurrentDisplay"},{217,"eglGetCurrentSurface"},
-                {218,"eglSwapInterval"},{219,"eglWaitGL"},
-                {220,"eglCopyBuffers"},{221,"eglGetProcAddress"},
             };
             for (auto& e : kGlesOrdinals) out[e.ord] = e.name;
             LOGI("Using built-in WinCE OpenGL ES 1.1 ordinal table (%zu names)", out.size());

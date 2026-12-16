@@ -2935,6 +2935,8 @@ namespace gl1 {
         glFinish();
         std::lock_guard<std::mutex> lk(px_mutex);
         glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, px_buf.data());
+        static int rc = 0; if (++rc <= 3) LOGI("GL: readback #%d, first pixel: %02x%02x%02x%02x",
+            rc, px_buf[0], px_buf[1], px_buf[2], px_buf[3]);
         frame_ready.store(true, std::memory_order_release);
     }
 }
@@ -2972,7 +2974,10 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glAlphaFunc, gl1::glAlphaFunc(a[0], u2f(a[1])));
     GL_FWD(glBindTexture, gl1::glBindTexture(a[0], a[1]));
     GL_FWD(glBlendFunc, gl1::glBlendFunc(a[0], a[1]));
-    GL_FWD(glClear, gl1::glClear(a[0]));
+    L.registerApi("libGLES_CM.dll", "glClear", [](uint32_t* a, int n) -> uint32_t {
+        static int c = 0; if (++c <= 3) LOGI("GL: glClear(0x%x) #%d", a[0], c);
+        if (gl1::glClear) gl1::glClear(a[0]); return 0;
+    });
     GL_FWD(glClearColor, gl1::glClearColor(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
     GL_FWD(glClearDepthf, gl1::glClearDepthf(u2f(a[0])));
     GL_FWD(glColor4f, gl1::glColor4f(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3])));
@@ -2986,6 +2991,7 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glDisableClientState, gl1::glDisableClientState(a[0]));
 
     L.registerApi("libGLES_CM.dll", "glDrawArrays", [](uint32_t* a, int n) -> uint32_t {
+        static int c = 0; if (++c <= 3) LOGI("GL: glDrawArrays(0x%x,%d,%d) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawArrays) gl1::glDrawArrays(a[0], a[1], a[2]);
         gl1::readback();
         return 0;
@@ -3047,40 +3053,4 @@ void WinCEApi::registerOpenGL() {
     });
 
 #undef GL_FWD
-
-    // EGL functions - no pointer writes, just return safe values
-    // The pbuffer context is already created in gl1::initContext()
-    auto eglRet1 = [](uint32_t* a, int n) -> uint32_t { return 1; };
-    auto eglRet0 = [](uint32_t* a, int n) -> uint32_t { return 0x3000; };
-
-    // Register for both libGLES_CM.dll and libEGL.dll
-    for (const char* dll : {"libGLES_CM.dll", "libEGL.dll"}) {
-        L.registerApi(dll, "eglGetDisplay", [](uint32_t* a, int n) -> uint32_t {
-            return gl1::dpy != EGL_NO_DISPLAY ? (uint32_t)(uintptr_t)gl1::dpy : 1;
-        });
-        L.registerApi(dll, "eglInitialize", eglRet1);
-        L.registerApi(dll, "eglChooseConfig", eglRet1);
-        L.registerApi(dll, "eglCreateWindowSurface", [](uint32_t* a, int n) -> uint32_t {
-            return gl1::surf != EGL_NO_SURFACE ? (uint32_t)(uintptr_t)gl1::surf : 1;
-        });
-        L.registerApi(dll, "eglCreateContext", [](uint32_t* a, int n) -> uint32_t {
-            return gl1::ctx != EGL_NO_CONTEXT ? (uint32_t)(uintptr_t)gl1::ctx : 1;
-        });
-        L.registerApi(dll, "eglMakeCurrent", [](uint32_t* a, int n) -> uint32_t {
-            if (gl1::ctx_ready) eglMakeCurrent(gl1::dpy, gl1::surf, gl1::surf, gl1::ctx);
-            return 1;
-        });
-        L.registerApi(dll, "eglSwapBuffers", [](uint32_t* a, int n) -> uint32_t {
-            gl1::readback(); return 1;
-        });
-        L.registerApi(dll, "eglGetError", eglRet0);
-        L.registerApi(dll, "eglDestroySurface", eglRet1);
-        L.registerApi(dll, "eglDestroyContext", eglRet1);
-        L.registerApi(dll, "eglTerminate", eglRet1);
-        L.registerApi(dll, "eglGetConfigAttrib", eglRet1);
-        L.registerApi(dll, "eglQueryString", [](uint32_t* a, int n) -> uint32_t {
-            static const char* s = "1.4"; return (uint32_t)(uintptr_t)s;
-        });
-    }
-    LOGI("OpenGL + EGL registration complete");
 }
