@@ -12,6 +12,7 @@ set(Boost_INCLUDE_DIR "/usr/include" CACHE PATH "" FORCE)
 set(Boost_NO_SYSTEM_PATHS OFF CACHE BOOL "" FORCE)
 set(BOOST_INCLUDEDIR "/usr/include" CACHE PATH "" FORCE)
 include_directories(SYSTEM /usr/include)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -isystem /usr/include")
 
 # Dynarmic - only A32 frontend needed
 set(DYNARMIC_FRONTENDS "A32" CACHE STRING "" FORCE)
