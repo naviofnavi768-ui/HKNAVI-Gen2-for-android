@@ -41,18 +41,14 @@ jobs:
     - name: Clone Dynarmic
       run: |
         git clone --depth 1 --recursive https://github.com/yuzu-mirror/dynarmic.git app/src/main/cpp/dynarmic
+        # Patch: replace find_package(Boost) with manual target creation for NDK cross-compile
+        sed -i 's|find_package(Boost 1.57 REQUIRED)|# Boost provided by parent CMakeLists.txt|' app/src/main/cpp/dynarmic/CMakeLists.txt
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
     - name: Build Debug APK
-      run: |
-        for i in 1 2 3; do
-          echo "Build attempt $i..."
-          ./gradlew assembleDebug --no-daemon && break
-          echo "Attempt $i failed, retrying in 30s..."
-          sleep 30
-        done
+      run: ./gradlew assembleDebug --no-daemon
       env:
         ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
 
