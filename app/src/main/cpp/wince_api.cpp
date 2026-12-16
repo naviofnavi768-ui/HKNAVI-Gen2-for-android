@@ -72,21 +72,21 @@ void WinCEApi::registerAll() {
 void WinCEApi::registerKernel() {
     auto& L = loader_;
 
-    L.registerApi("coredll.dll", "GetLastError", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetLastError", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "SetLastError", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetLastError", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetTickCount", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetTickCount", [this](uint32_t* a, int n) -> uint32_t {
         auto now = std::chrono::steady_clock::now();
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
         return (uint32_t)ms.count();
     });
 
-    L.registerApi("coredll.dll", "QueryPerformanceCounter", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "QueryPerformanceCounter", [this](uint32_t* a, int n) -> uint32_t {
         auto now = std::chrono::high_resolution_clock::now();
         auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch());
         if (a[0]) {
@@ -95,23 +95,23 @@ void WinCEApi::registerKernel() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "QueryPerformanceFrequency", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "QueryPerformanceFrequency", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) {
             *(int64_t*)GPTR(a[0]) = 1000000000LL; // nanoseconds
         }
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "Sleep", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "Sleep", [this](uint32_t* a, int n) -> uint32_t {
         usleep(a[0] * 1000);
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetCurrentThreadId", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetCurrentThreadId", [this](uint32_t* a, int n) -> uint32_t {
         return 1;
     });
 
-    L.registerApi("coredll.dll", "GetCurrentProcessId", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetCurrentProcessId", [this](uint32_t* a, int n) -> uint32_t {
         return 100;
     });
 
@@ -280,19 +280,19 @@ void WinCEApi::registerKernel() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "InitializeCriticalSection", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "InitializeCriticalSection", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "EnterCriticalSection", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "EnterCriticalSection", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "LeaveCriticalSection", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LeaveCriticalSection", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "DeleteCriticalSection", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DeleteCriticalSection", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -333,16 +333,16 @@ void WinCEApi::registerKernel() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetProcAddressW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetProcAddressW", [this](uint32_t* a, int n) -> uint32_t {
         LOGI("GetProcAddressW stub: module=0x%08X", a[0]);
         return 0;
     });
 
-    L.registerApi("coredll.dll", "FreeLibrary", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FreeLibrary", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetSystemInfo", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetSystemInfo", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) {
             memset((void*)GPTR(a[0]), 0, 36);
             // wProcessorArchitecture = ARM (5)
@@ -353,7 +353,7 @@ void WinCEApi::registerKernel() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetVersionExW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetVersionExW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) {
             // WinCE 6.0
             *(uint32_t*)GPTR(a[0] + 4) = 6; // dwMajorVersion
@@ -363,7 +363,7 @@ void WinCEApi::registerKernel() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "OutputDebugStringW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "OutputDebugStringW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) {
             const char16_t* ws = (const char16_t*)GPTR(a[0]);
             std::string s;
@@ -424,13 +424,13 @@ void WinCEApi::registerFile() {
         return w >= 0 ? TRUE_VAL : FALSE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetFilePointer", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetFilePointer", [this](uint32_t* a, int n) -> uint32_t {
         int fd = (int)(a[0] - 0x3000);
         off_t pos = lseek(fd, (int32_t)a[1], a[3]);
         return (uint32_t)pos;
     });
 
-    L.registerApi("coredll.dll", "GetFileSize", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetFileSize", [this](uint32_t* a, int n) -> uint32_t {
         int fd = (int)(a[0] - 0x3000);
         off_t cur = lseek(fd, 0, SEEK_CUR);
         off_t size = lseek(fd, 0, SEEK_END);
@@ -553,7 +553,7 @@ void WinCEApi::registerGdi() {
         return allocHandle();
     });
 
-    L.registerApi("coredll.dll", "ReleaseDC", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ReleaseDC", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
@@ -561,19 +561,19 @@ void WinCEApi::registerGdi() {
         return allocHandle();
     });
 
-    L.registerApi("coredll.dll", "DeleteDC", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DeleteDC", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "BitBlt", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "BitBlt", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SelectObject", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SelectObject", [this](uint32_t* a, int n) -> uint32_t {
         return a[1];
     });
 
-    L.registerApi("coredll.dll", "GetSystemMetrics", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetSystemMetrics", [this](uint32_t* a, int n) -> uint32_t {
         switch (a[0]) {
             case 0: return 800;  // SM_CXSCREEN
             case 1: return 480;  // SM_CYSCREEN
@@ -627,7 +627,7 @@ void WinCEApi::registerWindow() {
         return hwnd;
     });
 
-    L.registerApi("coredll.dll", "ShowWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ShowWindow", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
@@ -727,7 +727,7 @@ void WinCEApi::registerWindow() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "TranslateMessage", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TranslateMessage", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
@@ -761,7 +761,7 @@ void WinCEApi::registerWindow() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "DefWindowProcW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DefWindowProcW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -803,12 +803,12 @@ void WinCEApi::registerWindow() {
 void WinCEApi::registerComm() {
     auto& L = loader_;
 
-    L.registerApi("coredll.dll", "SetCommState", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetCommState", [this](uint32_t* a, int n) -> uint32_t {
         LOGI("SetCommState: handle=0x%X (GPS serial config)", a[0]);
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetCommState", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetCommState", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1]) {
             // DCB struct: set baud rate 4800 (Trimble Bison default)
             *(uint32_t*)GPTR(a[1] + 4) = 4800;
@@ -816,15 +816,15 @@ void WinCEApi::registerComm() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetCommTimeouts", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetCommTimeouts", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "EscapeCommFunction", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "EscapeCommFunction", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "PurgeComm", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "PurgeComm", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 }
@@ -832,7 +832,7 @@ void WinCEApi::registerComm() {
 void WinCEApi::registerMisc() {
     auto& L = loader_;
 
-    L.registerApi("coredll.dll", "MultiByteToWideChar", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "MultiByteToWideChar", [this](uint32_t* a, int n) -> uint32_t {
         const char* src = (const char*)GPTR(a[2]);
         char16_t* dst = (char16_t*)GPTR(a[4]);
         int srclen = (int)a[3];
@@ -846,7 +846,7 @@ void WinCEApi::registerMisc() {
         return i;
     });
 
-    L.registerApi("coredll.dll", "WideCharToMultiByte", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "WideCharToMultiByte", [this](uint32_t* a, int n) -> uint32_t {
         const char16_t* src = (const char16_t*)GPTR(a[2]);
         char* dst = (char*)GPTR(a[4]);
         int srclen = (int)a[3];
@@ -865,7 +865,7 @@ void WinCEApi::registerMisc() {
         return i;
     });
 
-    L.registerApi("coredll.dll", "GetSystemTime", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetSystemTime", [this](uint32_t* a, int n) -> uint32_t {
         time_t t = time(nullptr);
         struct tm* tm = gmtime(&t);
         if (a[0] && tm) {
@@ -882,7 +882,7 @@ void WinCEApi::registerMisc() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetLocalTime", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetLocalTime", [this](uint32_t* a, int n) -> uint32_t {
         time_t t = time(nullptr);
         struct tm* tm = localtime(&t);
         if (a[0] && tm) {
@@ -914,7 +914,7 @@ void WinCEApi::registerMisc() {
         return 0; // ERROR_SUCCESS
     });
 
-    L.registerApi("coredll.dll", "RegQueryValueExW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RegQueryValueExW", [this](uint32_t* a, int n) -> uint32_t {
         // a[0]=hKey, a[1]=lpValueName, a[2]=reserved, a[3]=lpType, a[4]=lpData, a[5]=lpcbData
         std::string valname;
         if (a[1]) {
@@ -926,11 +926,11 @@ void WinCEApi::registerMisc() {
         return 2; // ERROR_FILE_NOT_FOUND - value not found but key opened OK
     });
 
-    L.registerApi("coredll.dll", "RegCloseKey", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RegCloseKey", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "RegSetValueExW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RegSetValueExW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -944,7 +944,7 @@ void WinCEApi::registerMisc() {
 
     // --- Additional kernel APIs ---
 
-    L.registerApi("coredll.dll", "wsprintfW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wsprintfW", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         char16_t* dst = (char16_t*)GPTR(a[0]);
         const char16_t* fmt = (const char16_t*)GPTR(a[1]);
@@ -991,33 +991,33 @@ void WinCEApi::registerMisc() {
         return di;
     });
 
-    L.registerApi("coredll.dll", "wvsprintfW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wvsprintfW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) *(uint16_t*)GPTR(a[0]) = 0;
         return 0;
     });
 
-    L.registerApi("coredll.dll", "SetThreadPriority", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetThreadPriority", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetThreadPriority", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetThreadPriority", [this](uint32_t* a, int n) -> uint32_t {
         return 0; // THREAD_PRIORITY_NORMAL
     });
 
-    L.registerApi("coredll.dll", "CeSetThreadPriority", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "CeSetThreadPriority", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "CeGetThreadPriority", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "CeGetThreadPriority", [this](uint32_t* a, int n) -> uint32_t {
         return 251;
     });
 
-    L.registerApi("coredll.dll", "CreateProcessW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "CreateProcessW", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("CreateProcessW called - stubbed");
         return 0; // fail
     });
 
-    L.registerApi("coredll.dll", "DeviceIoControl", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DeviceIoControl", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("DeviceIoControl code=0x%X", a[1]);
         return 0;
     });
@@ -1042,7 +1042,7 @@ void WinCEApi::registerMisc() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "RemoveDirectoryW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RemoveDirectoryW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -1050,7 +1050,7 @@ void WinCEApi::registerMisc() {
         return loader_.getImageBase();
     });
 
-    L.registerApi("coredll.dll", "GetModuleFileNameW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetModuleFileNameW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1] && a[2] > 0) {
             const char16_t path[] = u"\\DiskA\\Application\\Navi\\HGdNavi.exe";
             uint32_t len = sizeof(path) / 2;
@@ -1061,16 +1061,16 @@ void WinCEApi::registerMisc() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "LoadLibraryW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LoadLibraryW", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("LoadLibraryW - stubbed");
         return 0;
     });
 
-    L.registerApi("coredll.dll", "FreeLibrary", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FreeLibrary", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetProcAddressW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetProcAddressW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -1083,16 +1083,16 @@ void WinCEApi::registerMisc() {
         return cmd_addr;
     });
 
-    L.registerApi("coredll.dll", "GetSystemPowerStatusEx2", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetSystemPowerStatusEx2", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1] >= 4) memset((void*)GPTR(a[0]), 0, a[1]);
         return a[1];
     });
 
-    L.registerApi("coredll.dll", "SystemParametersInfoW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SystemParametersInfoW", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "KernelIoControl", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "KernelIoControl", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -1106,7 +1106,7 @@ void WinCEApi::registerMisc() {
         return allocHandle();
     });
 
-    L.registerApi("coredll.dll", "DeleteDC", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DeleteDC", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
@@ -1129,15 +1129,15 @@ void WinCEApi::registerMisc() {
         return allocHandle();
     });
 
-    L.registerApi("coredll.dll", "SelectObject", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SelectObject", [this](uint32_t* a, int n) -> uint32_t {
         return a[1]; // return previous (fake)
     });
 
-    L.registerApi("coredll.dll", "DeleteObject", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DeleteObject", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetStockObject", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetStockObject", [this](uint32_t* a, int n) -> uint32_t {
         return 0x80000000 | a[0]; // fake handle
     });
 
@@ -1153,19 +1153,19 @@ void WinCEApi::registerMisc() {
         return allocHandle();
     });
 
-    L.registerApi("coredll.dll", "SetBkMode", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetBkMode", [this](uint32_t* a, int n) -> uint32_t {
         return 1; // previous mode
     });
 
-    L.registerApi("coredll.dll", "SetBkColor", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetBkColor", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "SetTextColor", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetTextColor", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetTextExtentExPointW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetTextExtentExPointW", [this](uint32_t* a, int n) -> uint32_t {
         // a[4]=lpSize (POINT: cx, cy)
         if (a[4]) {
             uint32_t* sz = (uint32_t*)GPTR(a[4]);
@@ -1175,72 +1175,72 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetObjectW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetObjectW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[2] && a[1] > 0) memset((void*)GPTR(a[2]), 0, a[1]);
         return a[1];
     });
 
-    L.registerApi("coredll.dll", "Rectangle", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "Rectangle", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "Ellipse", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "Ellipse", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "Polyline", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "Polyline", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "Polygon", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "Polygon", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "MoveToEx", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "MoveToEx", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "LineTo", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LineTo", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "FillRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FillRect", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "DrawTextW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DrawTextW", [this](uint32_t* a, int n) -> uint32_t {
         return 16; // height
     });
 
-    L.registerApi("coredll.dll", "ExtTextOutW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ExtTextOutW", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetPixel", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetPixel", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetPixel", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetPixel", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "StretchBlt", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "StretchBlt", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "AlphaBlend", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "AlphaBlend", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "TransparentImage", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TransparentImage", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetDIBitsToDevice", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetDIBitsToDevice", [this](uint32_t* a, int n) -> uint32_t {
         return 1;
     });
 
-    L.registerApi("coredll.dll", "GetDeviceCaps", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetDeviceCaps", [this](uint32_t* a, int n) -> uint32_t {
         // Common device caps
         switch (a[1]) {
             case 8:  return 800;  // HORZRES
@@ -1252,15 +1252,15 @@ void WinCEApi::registerMisc() {
         }
     });
 
-    L.registerApi("coredll.dll", "SetStretchBltMode", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetStretchBltMode", [this](uint32_t* a, int n) -> uint32_t {
         return 1;
     });
 
-    L.registerApi("coredll.dll", "SetROP2", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetROP2", [this](uint32_t* a, int n) -> uint32_t {
         return 1;
     });
 
-    L.registerApi("coredll.dll", "GetClipBox", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetClipBox", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1]) {
             uint32_t* r = (uint32_t*)GPTR(a[1]);
             r[0] = 0; r[1] = 0; r[2] = 800; r[3] = 480;
@@ -1272,49 +1272,49 @@ void WinCEApi::registerMisc() {
         return allocHandle();
     });
 
-    L.registerApi("coredll.dll", "SelectClipRgn", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SelectClipRgn", [this](uint32_t* a, int n) -> uint32_t {
         return 1;
     });
 
-    L.registerApi("coredll.dll", "SetViewportOrgEx", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetViewportOrgEx", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "LoadImageW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LoadImageW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "LoadBitmapW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LoadBitmapW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "LoadIconW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LoadIconW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "LoadCursorW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "LoadCursorW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
     // --- Window APIs ---
 
-    L.registerApi("coredll.dll", "FindWindowW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FindWindowW", [this](uint32_t* a, int n) -> uint32_t {
         return 0; // not found
     });
 
-    L.registerApi("coredll.dll", "SetWindowPos", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetWindowPos", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "MoveWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "MoveWindow", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "InvalidateRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "InvalidateRect", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetWindowRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetWindowRect", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1]) {
             uint32_t* r = (uint32_t*)GPTR(a[1]);
             r[0] = 0; r[1] = 0; r[2] = 800; r[3] = 480;
@@ -1322,7 +1322,7 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetClientRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetClientRect", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1]) {
             uint32_t* r = (uint32_t*)GPTR(a[1]);
             r[0] = 0; r[1] = 0; r[2] = 800; r[3] = 480;
@@ -1330,66 +1330,66 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetCapture", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetCapture", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "ReleaseCapture", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ReleaseCapture", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetForegroundWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetForegroundWindow", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetFocus", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetFocus", [this](uint32_t* a, int n) -> uint32_t {
         return a[0];
     });
 
-    L.registerApi("coredll.dll", "GetFocus", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetFocus", [this](uint32_t* a, int n) -> uint32_t {
         return 0x100;
     });
 
-    L.registerApi("coredll.dll", "SetWindowLongW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetWindowLongW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "GetWindowLongW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetWindowLongW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "IsWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "IsWindow", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "IsWindowVisible", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "IsWindowVisible", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "EnableWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "EnableWindow", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "DestroyWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "DestroyWindow", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "PtInRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "PtInRect", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         int32_t* r = (int32_t*)GPTR(a[0]);
         int32_t x = (int32_t)a[1], y = (int32_t)a[2];
         return (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) ? TRUE_VAL : 0;
     });
 
-    L.registerApi("coredll.dll", "ScreenToClient", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ScreenToClient", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "ClientToScreen", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ClientToScreen", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "SetRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetRect", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) {
             int32_t* r = (int32_t*)GPTR(a[0]);
             r[0] = a[1]; r[1] = a[2]; r[2] = a[3]; r[3] = a[4];
@@ -1397,7 +1397,7 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "OffsetRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "OffsetRect", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) {
             int32_t* r = (int32_t*)GPTR(a[0]);
             r[0] += (int32_t)a[1]; r[2] += (int32_t)a[1];
@@ -1406,25 +1406,25 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "BeginPaint", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "BeginPaint", [this](uint32_t* a, int n) -> uint32_t {
         return 0xDC01; // fake DC
     });
 
-    L.registerApi("coredll.dll", "EndPaint", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "EndPaint", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "GetWindowDC", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetWindowDC", [this](uint32_t* a, int n) -> uint32_t {
         return 0xDC01;
     });
 
-    L.registerApi("coredll.dll", "ReleaseDC", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ReleaseDC", [this](uint32_t* a, int n) -> uint32_t {
         return 1;
     });
 
     // --- String / Memory ---
 
-    L.registerApi("coredll.dll", "lstrlenW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "lstrlenW", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         const char16_t* s = (const char16_t*)GPTR(a[0]);
         uint32_t len = 0;
@@ -1432,7 +1432,7 @@ void WinCEApi::registerMisc() {
         return len;
     });
 
-    L.registerApi("coredll.dll", "lstrcpyW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "lstrcpyW", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         char16_t* d = (char16_t*)GPTR(a[0]);
         const char16_t* s = (const char16_t*)GPTR(a[1]);
@@ -1441,7 +1441,7 @@ void WinCEApi::registerMisc() {
         return a[0];
     });
 
-    L.registerApi("coredll.dll", "lstrcmpW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "lstrcmpW", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         const char16_t* s1 = (const char16_t*)GPTR(a[0]);
         const char16_t* s2 = (const char16_t*)GPTR(a[1]);
@@ -1449,7 +1449,7 @@ void WinCEApi::registerMisc() {
         return (int32_t)(*s1 - *s2);
     });
 
-    L.registerApi("coredll.dll", "lstrcmpiW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "lstrcmpiW", [this](uint32_t* a, int n) -> uint32_t {
         return 0; // equal
     });
 
@@ -1473,7 +1473,7 @@ void WinCEApi::registerMisc() {
         return newAddr;
     });
 
-    L.registerApi("coredll.dll", "GetProcessHeap", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetProcessHeap", [this](uint32_t* a, int n) -> uint32_t {
         return 0xBEEF0000;
     });
 
@@ -1498,21 +1498,21 @@ void WinCEApi::registerMisc() {
 
     // --- Socket stubs (WS2.dll) ---
 
-    L.registerApi("ws2.dll", "WSAStartup", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("ws2.dll", "WSACleanup", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("ws2.dll", "socket", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "closesocket", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("ws2.dll", "connect", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "send", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "recv", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "bind", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "listen", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "accept", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "select", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("ws2.dll", "gethostbyname", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("ws2.dll", "inet_addr", [](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "htons", [](uint32_t* a, int n) -> uint32_t { return ((a[0]&0xFF)<<8)|((a[0]>>8)&0xFF); });
-    L.registerApi("ws2.dll", "ntohs", [](uint32_t* a, int n) -> uint32_t { return ((a[0]&0xFF)<<8)|((a[0]>>8)&0xFF); });
+    L.registerApi("ws2.dll", "WSAStartup", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("ws2.dll", "WSACleanup", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("ws2.dll", "socket", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "closesocket", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("ws2.dll", "connect", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "send", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "recv", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "bind", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "listen", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "accept", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "select", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("ws2.dll", "gethostbyname", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("ws2.dll", "inet_addr", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "htons", [this](uint32_t* a, int n) -> uint32_t { return ((a[0]&0xFF)<<8)|((a[0]>>8)&0xFF); });
+    L.registerApi("ws2.dll", "ntohs", [this](uint32_t* a, int n) -> uint32_t { return ((a[0]&0xFF)<<8)|((a[0]>>8)&0xFF); });
 
     // --- C Runtime Library functions (imported by name from COREDLL.dll) ---
 
@@ -1544,42 +1544,42 @@ void WinCEApi::registerMisc() {
         emu_.guestFree(a[0]);
         return 0;
     });
-    L.registerApi("coredll.dll", "memcpy", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "memcpy", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) memcpy((void*)GPTR(a[0]), (void*)GPTR(a[1]), a[2]);
         return a[0];
     });
-    L.registerApi("coredll.dll", "memset", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "memset", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) memset((void*)GPTR(a[0]), a[1], a[2]);
         return a[0];
     });
-    L.registerApi("coredll.dll", "memmove", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "memmove", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) memmove((void*)GPTR(a[0]), (void*)GPTR(a[1]), a[2]);
         return a[0];
     });
-    L.registerApi("coredll.dll", "memcmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "memcmp", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         return (uint32_t)memcmp((void*)GPTR(a[0]), (void*)GPTR(a[1]), a[2]);
     });
-    L.registerApi("coredll.dll", "strlen", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "strlen", [this](uint32_t* a, int n) -> uint32_t {
         return a[0] ? (uint32_t)strlen((const char*)GPTR(a[0])) : 0;
     });
-    L.registerApi("coredll.dll", "strcpy", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "strcpy", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) strcpy((char*)GPTR(a[0]), (const char*)GPTR(a[1]));
         return a[0];
     });
-    L.registerApi("coredll.dll", "strncpy", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "strncpy", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) strncpy((char*)GPTR(a[0]), (const char*)GPTR(a[1]), a[2]);
         return a[0];
     });
-    L.registerApi("coredll.dll", "strcat", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "strcat", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) strcat((char*)GPTR(a[0]), (const char*)GPTR(a[1]));
         return a[0];
     });
-    L.registerApi("coredll.dll", "strcmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "strcmp", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         return (uint32_t)strcmp((const char*)GPTR(a[0]), (const char*)GPTR(a[1]));
     });
-    L.registerApi("coredll.dll", "strncmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "strncmp", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         return (uint32_t)strncmp((const char*)GPTR(a[0]), (const char*)GPTR(a[1]), a[2]);
     });
@@ -1610,22 +1610,22 @@ void WinCEApi::registerMisc() {
         }
         return result;
     });
-    L.registerApi("coredll.dll", "atoi", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "atoi", [this](uint32_t* a, int n) -> uint32_t {
         return a[0] ? (uint32_t)atoi((const char*)GPTR(a[0])) : 0;
     });
-    L.registerApi("coredll.dll", "atol", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "atol", [this](uint32_t* a, int n) -> uint32_t {
         return a[0] ? (uint32_t)atol((const char*)GPTR(a[0])) : 0;
     });
 
     // Wide string functions
-    L.registerApi("coredll.dll", "wcslen", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcslen", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         const char16_t* s = (const char16_t*)GPTR(a[0]);
         uint32_t len = 0;
         while (s[len]) len++;
         return len;
     });
-    L.registerApi("coredll.dll", "wcscpy", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcscpy", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) {
             char16_t* d = (char16_t*)GPTR(a[0]);
             const char16_t* s = (const char16_t*)GPTR(a[1]);
@@ -1634,7 +1634,7 @@ void WinCEApi::registerMisc() {
         }
         return a[0];
     });
-    L.registerApi("coredll.dll", "wcsncpy", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcsncpy", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) {
             char16_t* d = (char16_t*)GPTR(a[0]);
             const char16_t* s = (const char16_t*)GPTR(a[1]);
@@ -1645,7 +1645,7 @@ void WinCEApi::registerMisc() {
         }
         return a[0];
     });
-    L.registerApi("coredll.dll", "wcsncpy_s", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcsncpy_s", [this](uint32_t* a, int n) -> uint32_t {
         // a[0]=dst, a[1]=dstSize, a[2]=src, a[3]=count
         if (a[0] && a[2]) {
             char16_t* d = (char16_t*)GPTR(a[0]);
@@ -1656,7 +1656,7 @@ void WinCEApi::registerMisc() {
         }
         return 0;
     });
-    L.registerApi("coredll.dll", "wcscat", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcscat", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] && a[1]) {
             char16_t* d = (char16_t*)GPTR(a[0]);
             while (*d) d++;
@@ -1666,14 +1666,14 @@ void WinCEApi::registerMisc() {
         }
         return a[0];
     });
-    L.registerApi("coredll.dll", "wcscmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcscmp", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         const char16_t* s1 = (const char16_t*)GPTR(a[0]);
         const char16_t* s2 = (const char16_t*)GPTR(a[1]);
         while (*s1 && *s1 == *s2) { s1++; s2++; }
         return (uint32_t)((int32_t)*s1 - (int32_t)*s2);
     });
-    L.registerApi("coredll.dll", "_wcsicmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_wcsicmp", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         const char16_t* s1 = (const char16_t*)GPTR(a[0]);
         const char16_t* s2 = (const char16_t*)GPTR(a[1]);
@@ -1708,7 +1708,7 @@ void WinCEApi::registerMisc() {
         if (c == 0) return emu_.hostToGuest(s);
         return last ? emu_.hostToGuest(last) : 0;
     });
-    L.registerApi("coredll.dll", "_wtol", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_wtol", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         const char16_t* s = (const char16_t*)GPTR(a[0]);
         int32_t val = 0, sign = 1;
@@ -1717,7 +1717,7 @@ void WinCEApi::registerMisc() {
         while (*s >= '0' && *s <= '9') { val = val * 10 + (*s - '0'); s++; }
         return (uint32_t)(val * sign);
     });
-    L.registerApi("coredll.dll", "_wtoi", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_wtoi", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         const char16_t* s = (const char16_t*)GPTR(a[0]);
         int32_t val = 0, sign = 1;
@@ -1726,7 +1726,7 @@ void WinCEApi::registerMisc() {
         while (*s >= '0' && *s <= '9') { val = val * 10 + (*s - '0'); s++; }
         return (uint32_t)(val * sign);
     });
-    L.registerApi("coredll.dll", "mbstowcs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "mbstowcs", [this](uint32_t* a, int n) -> uint32_t {
         // a[0]=dst, a[1]=src, a[2]=count
         if (!a[1]) return 0;
         const char* s = (const char*)GPTR(a[1]);
@@ -1737,7 +1737,7 @@ void WinCEApi::registerMisc() {
         if (i < cnt) d[i] = 0;
         return i;
     });
-    L.registerApi("coredll.dll", "wcstombs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcstombs", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[1]) return 0;
         const char16_t* s = (const char16_t*)GPTR(a[1]);
         char* d = (char*)GPTR(a[0]);
@@ -1747,22 +1747,22 @@ void WinCEApi::registerMisc() {
         if (i < cnt) d[i] = 0;
         return i;
     });
-    L.registerApi("coredll.dll", "towlower", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "towlower", [this](uint32_t* a, int n) -> uint32_t {
         char16_t c = (char16_t)a[0];
         return (c >= 'A' && c <= 'Z') ? c + 32 : c;
     });
-    L.registerApi("coredll.dll", "towupper", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "towupper", [this](uint32_t* a, int n) -> uint32_t {
         char16_t c = (char16_t)a[0];
         return (c >= 'a' && c <= 'z') ? c - 32 : c;
     });
-    L.registerApi("coredll.dll", "iswdigit", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "iswdigit", [this](uint32_t* a, int n) -> uint32_t {
         return (a[0] >= '0' && a[0] <= '9') ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "iswspace", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "iswspace", [this](uint32_t* a, int n) -> uint32_t {
         char16_t c = (char16_t)a[0];
         return (c == ' ' || c == '\t' || c == '\n' || c == '\r') ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "iswalpha", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "iswalpha", [this](uint32_t* a, int n) -> uint32_t {
         char16_t c = (char16_t)a[0];
         return ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) ? 1 : 0;
     });
@@ -1845,7 +1845,7 @@ void WinCEApi::registerMisc() {
         return narrow_sprintf_impl((char*)GPTR(a[0]), 4096,
                                    (const char*)GPTR(a[1]), &a[2], 6);
     });
-    L.registerApi("coredll.dll", "vsprintf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "vsprintf", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         char* buf = (char*)GPTR(a[0]);
         const char* fmt = (const char*)GPTR(a[1]);
@@ -1860,19 +1860,19 @@ void WinCEApi::registerMisc() {
         return 0;
 #endif
     });
-    L.registerApi("coredll.dll", "swprintf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "swprintf", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) *(char16_t*)GPTR(a[0]) = 0;
         return 0;
     });
-    L.registerApi("coredll.dll", "swprintf_s", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "swprintf_s", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) *(char16_t*)GPTR(a[0]) = 0;
         return 0;
     });
-    L.registerApi("coredll.dll", "vswprintf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "vswprintf", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) *(char16_t*)GPTR(a[0]) = 0;
         return 0;
     });
-    L.registerApi("coredll.dll", "sscanf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "sscanf", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         const char* str = (const char*)GPTR(a[0]);
         const char* fmt = (const char*)GPTR(a[1]);
@@ -1967,39 +1967,39 @@ void WinCEApi::registerMisc() {
         FILE* f = fopen(resolved.c_str(), mode.c_str());
         return wrapFile(f);
     });
-    L.registerApi("coredll.dll", "fclose", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fclose", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[0]);
         if (!f) return -1;
         int r = fclose(f);
         closeFileHandle(a[0]);
         return (uint32_t)r;
     });
-    L.registerApi("coredll.dll", "fread", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fread", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[3]);
         if (!a[0] || !f) return 0;
         return (uint32_t)fread((void*)GPTR(a[0]), a[1], a[2], f);
     });
-    L.registerApi("coredll.dll", "fwrite", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fwrite", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[3]);
         if (!a[0] || !f) return 0;
         return (uint32_t)fwrite((void*)GPTR(a[0]), a[1], a[2], f);
     });
-    L.registerApi("coredll.dll", "fseek", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fseek", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[0]);
         if (!f) return -1;
         return (uint32_t)fseek(f, (long)a[1], a[2]);
     });
-    L.registerApi("coredll.dll", "ftell", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ftell", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[0]);
         if (!f) return (uint32_t)-1;
         return (uint32_t)ftell(f);
     });
-    L.registerApi("coredll.dll", "fflush", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fflush", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[0]);
         if (f) return fflush(f);
         return 0;
     });
-    L.registerApi("coredll.dll", "feof", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "feof", [this](uint32_t* a, int n) -> uint32_t {
         FILE* f = unwrapFile(a[0]);
         if (!f) return 1;
         return feof(f) ? 1 : 0;
@@ -2012,24 +2012,24 @@ void WinCEApi::registerMisc() {
     });
 
     // Misc CRT
-    L.registerApi("coredll.dll", "abs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "abs", [this](uint32_t* a, int n) -> uint32_t {
         return (uint32_t)abs((int32_t)a[0]);
     });
-    L.registerApi("coredll.dll", "rand", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "rand", [this](uint32_t* a, int n) -> uint32_t {
         return (uint32_t)rand();
     });
-    L.registerApi("coredll.dll", "srand", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "srand", [this](uint32_t* a, int n) -> uint32_t {
         srand(a[0]); return 0;
     });
-    L.registerApi("coredll.dll", "time", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "time", [this](uint32_t* a, int n) -> uint32_t {
         time_t t = time(nullptr);
         if (a[0]) *(uint32_t*)GPTR(a[0]) = (uint32_t)t;
         return (uint32_t)t;
     });
-    L.registerApi("coredll.dll", "NKDbgPrintfW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "NKDbgPrintfW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("coredll.dll", "__GetUserKData", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__GetUserKData", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
@@ -2047,45 +2047,45 @@ void WinCEApi::registerMisc() {
         emu_.guestFree(a[0]);
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "FlushFileBuffers", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FlushFileBuffers", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
     // Timezone
-    L.registerApi("coredll.dll", "GetTimeZoneInformation", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetTimeZoneInformation", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) memset((void*)GPTR(a[0]), 0, 172);
         return 0; // TIME_ZONE_ID_UNKNOWN
     });
-    L.registerApi("coredll.dll", "SetTimeZoneInformation", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetTimeZoneInformation", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
     // Window extras
-    L.registerApi("coredll.dll", "GetParent", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetParent", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("coredll.dll", "GetClassNameW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetClassNameW", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("coredll.dll", "BringWindowToTop", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "BringWindowToTop", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "CreateRectRgn", [this](uint32_t* a, int n) -> uint32_t {
         return allocHandle();
     });
-    L.registerApi("coredll.dll", "RectInRegion", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RectInRegion", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "ExtEscape", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ExtEscape", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("coredll.dll", "TerminateProcess", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TerminateProcess", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "TerminateThread", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TerminateThread", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "GetExitCodeThread", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetExitCodeThread", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1]) *(uint32_t*)GPTR(a[1]) = 0;
         return TRUE_VAL;
     });
@@ -2122,27 +2122,27 @@ void WinCEApi::registerMisc() {
         for (size_t i = 0; i < name.length() && i < 259; i++) wname[i] = (char16_t)(unsigned char)name[i];
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "ReleaseMutex", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "ReleaseMutex", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "InterlockedIncrement", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "InterlockedIncrement", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         int32_t* p = (int32_t*)GPTR(a[0]);
         return (uint32_t)__sync_add_and_fetch(p, 1);
     });
-    L.registerApi("coredll.dll", "InterlockedDecrement", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "InterlockedDecrement", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         int32_t* p = (int32_t*)GPTR(a[0]);
         return (uint32_t)__sync_sub_and_fetch(p, 1);
     });
-    L.registerApi("coredll.dll", "InterlockedExchange", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "InterlockedExchange", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         int32_t* p = (int32_t*)GPTR(a[0]);
         return (uint32_t)__sync_lock_test_and_set(p, (int32_t)a[1]);
     });
 
     // --- Math functions ---
-    L.registerApi("coredll.dll", "sin", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "sin", [this](uint32_t* a, int n) -> uint32_t {
         // double in R0:R1, return double in R0:R1
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
@@ -2153,35 +2153,35 @@ void WinCEApi::registerMisc() {
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "cos", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "cos", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::cos(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "tan", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "tan", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::tan(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "acos", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "acos", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::acos(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "atan", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "atan", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::atan(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "atan2", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "atan2", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } y, x, out;
         y.u.lo = a[0]; y.u.hi = a[1];
         x.u.lo = a[2]; x.u.hi = a[3];
@@ -2189,14 +2189,14 @@ void WinCEApi::registerMisc() {
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "sqrt", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "sqrt", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::sqrt(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "pow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "pow", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } b, e, out;
         b.u.lo = a[0]; b.u.hi = a[1];
         e.u.lo = a[2]; e.u.hi = a[3];
@@ -2204,14 +2204,14 @@ void WinCEApi::registerMisc() {
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "fabs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fabs", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::fabs(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "floor", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "floor", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::floor(in.d);
@@ -2221,90 +2221,90 @@ void WinCEApi::registerMisc() {
 
     // --- ARM soft-float single precision helpers ---
     // __adds: float + float, args/return in R0
-    L.registerApi("coredll.dll", "__adds", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__adds", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y, r;
         x.u = a[0]; y.u = a[1];
         r.f = x.f + y.f;
         return r.u;
     });
-    L.registerApi("coredll.dll", "__subs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__subs", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y, r;
         x.u = a[0]; y.u = a[1];
         r.f = x.f - y.f;
         return r.u;
     });
-    L.registerApi("coredll.dll", "__muls", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__muls", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y, r;
         x.u = a[0]; y.u = a[1];
         r.f = x.f * y.f;
         return r.u;
     });
-    L.registerApi("coredll.dll", "__divs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__divs", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y, r;
         x.u = a[0]; y.u = a[1];
         r.f = (y.f != 0.0f) ? x.f / y.f : 0.0f;
         return r.u;
     });
-    L.registerApi("coredll.dll", "__negs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__negs", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, r;
         x.u = a[0];
         r.f = -x.f;
         return r.u;
     });
     // float comparisons: return 0 (false) or 1 (true)
-    L.registerApi("coredll.dll", "__eqs", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__eqs", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y;
         x.u = a[0]; y.u = a[1];
         return x.f == y.f ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__nes", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__nes", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y;
         x.u = a[0]; y.u = a[1];
         return x.f != y.f ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__lts", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__lts", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y;
         x.u = a[0]; y.u = a[1];
         return x.f < y.f ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__les", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__les", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y;
         x.u = a[0]; y.u = a[1];
         return x.f <= y.f ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__gts", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__gts", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y;
         x.u = a[0]; y.u = a[1];
         return x.f > y.f ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__ges", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__ges", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x, y;
         x.u = a[0]; y.u = a[1];
         return x.f >= y.f ? 1 : 0;
     });
     // float <-> int conversions
-    L.registerApi("coredll.dll", "__stoi", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__stoi", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x;
         x.u = a[0];
         return (uint32_t)(int32_t)x.f;
     });
-    L.registerApi("coredll.dll", "__stou", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__stou", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } x;
         x.u = a[0];
         return (uint32_t)x.f;
     });
-    L.registerApi("coredll.dll", "__itos", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__itos", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } r;
         r.f = (float)(int32_t)a[0];
         return r.u;
     });
-    L.registerApi("coredll.dll", "__utos", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__utos", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } r;
         r.f = (float)a[0];
         return r.u;
     });
     // float <-> double conversions
-    L.registerApi("coredll.dll", "__stod", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__stod", [this](uint32_t* a, int n) -> uint32_t {
         union { uint32_t u; float f; } in;
         union { struct { uint32_t lo, hi; } u; double d; } out;
         in.u = a[0];
@@ -2312,7 +2312,7 @@ void WinCEApi::registerMisc() {
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "__dtos", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__dtos", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in;
         union { uint32_t u; float f; } out;
         in.u.lo = a[0]; in.u.hi = a[1];
@@ -2321,7 +2321,7 @@ void WinCEApi::registerMisc() {
     });
 
     // --- ARM soft-float double precision helpers ---
-    L.registerApi("coredll.dll", "__negd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__negd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = -in.d;
@@ -2329,31 +2329,31 @@ void WinCEApi::registerMisc() {
         return out.u.lo;
     });
     // double comparisons
-    L.registerApi("coredll.dll", "__ged", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__ged", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y;
         x.u.lo = a[0]; x.u.hi = a[1];
         y.u.lo = a[2]; y.u.hi = a[3];
         return x.d >= y.d ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__led", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__led", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y;
         x.u.lo = a[0]; x.u.hi = a[1];
         y.u.lo = a[2]; y.u.hi = a[3];
         return x.d <= y.d ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__ltd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__ltd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y;
         x.u.lo = a[0]; x.u.hi = a[1];
         y.u.lo = a[2]; y.u.hi = a[3];
         return x.d < y.d ? 1 : 0;
     });
     // double <-> unsigned int
-    L.registerApi("coredll.dll", "__dtou", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__dtou", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in;
         in.u.lo = a[0]; in.u.hi = a[1];
         return (uint32_t)in.d;
     });
-    L.registerApi("coredll.dll", "__utod", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__utod", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } out;
         out.d = (double)a[0];
         a[1] = out.u.hi;
@@ -2361,14 +2361,14 @@ void WinCEApi::registerMisc() {
     });
 
     // --- ARM runtime division helpers ---
-    L.registerApi("coredll.dll", "__rt_udiv", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__rt_udiv", [this](uint32_t* a, int n) -> uint32_t {
         // R0 = divisor, R1 = dividend; returns quotient in R0, remainder in R1
         uint32_t divisor = a[0], dividend = a[1];
         if (divisor == 0) { a[1] = 0; return 0; }
         a[1] = dividend % divisor;
         return dividend / divisor;
     });
-    L.registerApi("coredll.dll", "__rt_sdiv64by64", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__rt_sdiv64by64", [this](uint32_t* a, int n) -> uint32_t {
         // 64-bit signed division: R0:R1 / R2:R3 → R0:R1
         int64_t dividend = (int64_t)(((uint64_t)a[1] << 32) | a[0]);
         int64_t divisor = (int64_t)(((uint64_t)a[3] << 32) | a[2]);
@@ -2377,7 +2377,7 @@ void WinCEApi::registerMisc() {
         a[1] = (uint32_t)(result >> 32);
         return (uint32_t)result;
     });
-    L.registerApi("coredll.dll", "__rt_srem64by64", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__rt_srem64by64", [this](uint32_t* a, int n) -> uint32_t {
         int64_t dividend = (int64_t)(((uint64_t)a[1] << 32) | a[0]);
         int64_t divisor = (int64_t)(((uint64_t)a[3] << 32) | a[2]);
         if (divisor == 0) { a[1] = 0; return 0; }
@@ -2387,7 +2387,7 @@ void WinCEApi::registerMisc() {
     });
 
     // --- Additional CRT functions ---
-    L.registerApi("coredll.dll", "qsort", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "qsort", [this](uint32_t* a, int n) -> uint32_t {
         // qsort(base, num, width, compare) - compare is ARM function pointer
         void* base = (void*)GPTR(a[0]);
         size_t num = a[1], width = a[2];
@@ -2396,7 +2396,7 @@ void WinCEApi::registerMisc() {
         if (base && cmp) qsort(base, num, width, cmp);
         return 0;
     });
-    L.registerApi("coredll.dll", "_itoa", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_itoa", [this](uint32_t* a, int n) -> uint32_t {
         char* buf = (char*)GPTR(a[1]);
         int radix = (int)a[2];
         if (!buf) return 0;
@@ -2407,7 +2407,7 @@ void WinCEApi::registerMisc() {
         else sprintf(buf, "%d", val);
         return a[1];
     });
-    L.registerApi("coredll.dll", "fscanf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "fscanf", [this](uint32_t* a, int n) -> uint32_t {
         FILE* fp = unwrapFile(a[0]);
         const char* fmt = (const char*)GPTR(a[1]);
         if (!fp || !fmt) return 0;
@@ -2469,111 +2469,111 @@ void WinCEApi::registerMisc() {
         }
         return matched;
     });
-    L.registerApi("coredll.dll", "_msize", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_msize", [this](uint32_t* a, int n) -> uint32_t {
         // Returns size of malloc block — not portable, return 0
         return 0;
     });
-    L.registerApi("coredll.dll", "_XcptFilter", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_XcptFilter", [this](uint32_t* a, int n) -> uint32_t {
         return 1; // EXCEPTION_EXECUTE_HANDLER
     });
-    L.registerApi("coredll.dll", "__C_specific_handler", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__C_specific_handler", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("coredll.dll", "__report_gsfailure", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__report_gsfailure", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("__report_gsfailure called — buffer overrun detected by navi");
         return 0;
     });
-    L.registerApi("coredll.dll", "__security_gen_cookie2", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__security_gen_cookie2", [this](uint32_t* a, int n) -> uint32_t {
         return 0x12345678; // arbitrary security cookie
     });
-    L.registerApi("coredll.dll", "longjmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "longjmp", [this](uint32_t* a, int n) -> uint32_t {
         // Can't really implement longjmp through the thunk — stub
         LOGW("longjmp called — cannot emulate through thunk, returning");
         return 0;
     });
-    L.registerApi("coredll.dll", "setjmp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "setjmp", [this](uint32_t* a, int n) -> uint32_t {
         // setjmp returns 0 on first call
         return 0;
     });
 
     // MSVC runtime helpers
-    L.registerApi("coredll.dll", "??_M@YAXPAXIHP6AX0@Z@Z", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "??_M@YAXPAXIHP6AX0@Z@Z", [this](uint32_t* a, int n) -> uint32_t {
         // __ehvec_dtor — array destructor iterator; call dtor for each element
         return 0; // stub
     });
-    L.registerApi("coredll.dll", "??_L@YAXPAXIHP6AX0@Z1@Z", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "??_L@YAXPAXIHP6AX0@Z1@Z", [this](uint32_t* a, int n) -> uint32_t {
         // __ehvec_ctor — array constructor iterator
         return 0; // stub
     });
-    L.registerApi("coredll.dll", "?terminate@std@@YAXXZ", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "?terminate@std@@YAXXZ", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("std::terminate called");
         return 0;
     });
 
     // WinCE message queue APIs
-    L.registerApi("coredll.dll", "CreateMsgQueue", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "CreateMsgQueue", [this](uint32_t* a, int n) -> uint32_t {
         return 0x5000; // fake handle
     });
-    L.registerApi("coredll.dll", "CloseMsgQueue", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "CloseMsgQueue", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "RedrawWindow", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RedrawWindow", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
     // --- Double precision arithmetic (missing from first batch) ---
-    L.registerApi("coredll.dll", "__addd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__addd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         r.d = x.d + y.d;
         a[1] = r.u.hi; return r.u.lo;
     });
-    L.registerApi("coredll.dll", "__subd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__subd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         r.d = x.d - y.d;
         a[1] = r.u.hi; return r.u.lo;
     });
-    L.registerApi("coredll.dll", "__muld", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__muld", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         r.d = x.d * y.d;
         a[1] = r.u.hi; return r.u.lo;
     });
-    L.registerApi("coredll.dll", "__divd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__divd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         r.d = (y.d != 0.0) ? x.d / y.d : 0.0;
         a[1] = r.u.hi; return r.u.lo;
     });
-    L.registerApi("coredll.dll", "__gtd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__gtd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         return x.d > y.d ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__eqd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__eqd", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         return x.d == y.d ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__ned", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__ned", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } x, y;
         x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
         return x.d != y.d ? 1 : 0;
     });
-    L.registerApi("coredll.dll", "__dtoi", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__dtoi", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in;
         in.u.lo = a[0]; in.u.hi = a[1];
         return (uint32_t)(int32_t)in.d;
     });
-    L.registerApi("coredll.dll", "__itod", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__itod", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } out;
         out.d = (double)(int32_t)a[0];
         a[1] = out.u.hi; return out.u.lo;
     });
 
     // --- ARM runtime signed division ---
-    L.registerApi("coredll.dll", "__rt_sdiv", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "__rt_sdiv", [this](uint32_t* a, int n) -> uint32_t {
         int32_t divisor = (int32_t)a[0], dividend = (int32_t)a[1];
         if (divisor == 0) { a[1] = 0; return 0; }
         a[1] = (uint32_t)(dividend % divisor);
@@ -2581,13 +2581,13 @@ void WinCEApi::registerMisc() {
     });
 
     // --- Math ---
-    L.registerApi("coredll.dll", "exp", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "exp", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } in, out;
         in.u.lo = a[0]; in.u.hi = a[1];
         out.d = ::exp(in.d);
         a[1] = out.u.hi; return out.u.lo;
     });
-    L.registerApi("coredll.dll", "atof", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "atof", [this](uint32_t* a, int n) -> uint32_t {
         const char* s = (const char*)GPTR(a[0]);
         union { struct { uint32_t lo, hi; } u; double d; } out;
         out.d = s ? ::atof(s) : 0.0;
@@ -2595,7 +2595,7 @@ void WinCEApi::registerMisc() {
     });
 
     // --- String ---
-    L.registerApi("coredll.dll", "wcsncat", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "wcsncat", [this](uint32_t* a, int n) -> uint32_t {
         char16_t* dst = (char16_t*)GPTR(a[0]);
         const char16_t* src = (const char16_t*)GPTR(a[1]);
         size_t count = a[2];
@@ -2606,50 +2606,51 @@ void WinCEApi::registerMisc() {
         dst[dlen + count] = 0;
         return a[0];
     });
-    L.registerApi("coredll.dll", "printf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "printf", [this](uint32_t* a, int n) -> uint32_t {
         return 0; // stub
     });
-    L.registerApi("coredll.dll", "_vsnwprintf", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_vsnwprintf", [this](uint32_t* a, int n) -> uint32_t {
         // stub — write empty string
         char16_t* buf = (char16_t*)GPTR(a[0]);
         if (buf && a[1] > 0) buf[0] = 0;
         return 0;
     });
-    L.registerApi("coredll.dll", "_purecall", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "_purecall", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("_purecall: pure virtual function call");
         return 0;
     });
 
     // --- Thread Local Storage ---
-    L.registerApi("coredll.dll", "TlsAlloc", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TlsAlloc", [this](uint32_t* a, int n) -> uint32_t {
         pthread_key_t key;
         if (pthread_key_create(&key, nullptr) == 0) return (uint32_t)key;
         return 0xFFFFFFFF;
     });
-    L.registerApi("coredll.dll", "TlsFree", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TlsFree", [this](uint32_t* a, int n) -> uint32_t {
         pthread_key_delete((pthread_key_t)a[0]);
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "TlsGetValue", [](uint32_t* a, int n) -> uint32_t {
-        pthread_key_t key = (pthread_key_t)a[0];
-        return (uint32_t)(uintptr_t)pthread_getspecific(key);
+    L.registerApi("coredll.dll", "TlsGetValue", [this](uint32_t* a, int n) -> uint32_t {
+        static std::unordered_map<uint32_t, uint32_t> tls_map;
+        auto it = tls_map.find(a[0]);
+        return it != tls_map.end() ? it->second : 0;
     });
-    L.registerApi("coredll.dll", "TlsSetValue", [](uint32_t* a, int n) -> uint32_t {
-        pthread_key_t key = (pthread_key_t)a[0];
-        pthread_setspecific(key, (void*)(uintptr_t)a[1]);
+    L.registerApi("coredll.dll", "TlsSetValue", [this](uint32_t* a, int n) -> uint32_t {
+        static std::unordered_map<uint32_t, uint32_t> tls_map;
+        tls_map[a[0]] = a[1];
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "TlsCall", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "TlsCall", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
     // --- Sync / Exception ---
-    L.registerApi("coredll.dll", "InterlockedCompareExchange", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "InterlockedCompareExchange", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         int32_t* p = (int32_t*)GPTR(a[0]);
         return (uint32_t)__sync_val_compare_and_swap(p, (int32_t)a[2], (int32_t)a[1]);
     });
-    L.registerApi("coredll.dll", "RaiseException", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "RaiseException", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("RaiseException: code=0x%X flags=0x%X", a[0], a[1]);
         return 0;
     });
@@ -2683,19 +2684,19 @@ void WinCEApi::registerMisc() {
     });
 
     // --- File change notifications (stub) ---
-    L.registerApi("coredll.dll", "FindFirstChangeNotificationW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FindFirstChangeNotificationW", [this](uint32_t* a, int n) -> uint32_t {
         return 0xFFFFFFFF; // INVALID_HANDLE_VALUE
     });
-    L.registerApi("coredll.dll", "FindNextChangeNotification", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "FindNextChangeNotification", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
     // --- GDI Rect functions ---
-    L.registerApi("coredll.dll", "SetRectEmpty", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "SetRectEmpty", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0]) memset((void*)GPTR(a[0]), 0, 16);
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "UnionRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "UnionRect", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1] || !a[2]) return 0;
         int32_t* dst = (int32_t*)GPTR(a[0]);
         int32_t* r1 = (int32_t*)GPTR(a[1]);
@@ -2706,7 +2707,7 @@ void WinCEApi::registerMisc() {
         dst[3] = (r1[3] > r2[3]) ? r1[3] : r2[3];
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "IntersectRect", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "IntersectRect", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1] || !a[2]) return 0;
         int32_t* dst = (int32_t*)GPTR(a[0]);
         int32_t* r1 = (int32_t*)GPTR(a[1]);
@@ -2721,7 +2722,7 @@ void WinCEApi::registerMisc() {
         if (a[0]) return emu_.callGuest(a[0], a[1], a[2], a[3], a[4]);
         return 0;
     });
-    L.registerApi("coredll.dll", "GetTextMetricsW", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "GetTextMetricsW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[1]) {
             uint32_t* tm = (uint32_t*)GPTR(a[1]);
             memset(tm, 0, 56);
@@ -2730,78 +2731,78 @@ void WinCEApi::registerMisc() {
         }
         return TRUE_VAL;
     });
-    L.registerApi("coredll.dll", "CheckRadioButton", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "CheckRadioButton", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
 
     // --- Winsock stubs ---
-    L.registerApi("WS2.dll", "shutdown", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("WS2.dll", "WSAGetLastError", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("WS2.dll", "sendto", [](uint32_t* a, int n) -> uint32_t { return -1; });
-    L.registerApi("WS2.dll", "recvfrom", [](uint32_t* a, int n) -> uint32_t { return -1; });
+    L.registerApi("WS2.dll", "shutdown", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("WS2.dll", "WSAGetLastError", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("WS2.dll", "sendto", [this](uint32_t* a, int n) -> uint32_t { return -1; });
+    L.registerApi("WS2.dll", "recvfrom", [this](uint32_t* a, int n) -> uint32_t { return -1; });
 
     // --- MNSearch_DLL stubs ---
-    L.registerApi("MNSearch_DLL.dll", "IS_Create", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_InitEngine", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_ExecuteQuery", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetListInfo", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetDetail", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetKeyword", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetKey", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetKeyword", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetMode", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetFilter", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetFilterList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFilter", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetOption", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_DeleteKey", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SelectionCriteria", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityListScroll", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityGasList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetFacilityGasList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetSubList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetJmp", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetAdminCode", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetRouteLink", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetUserPoiList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetJibunKey", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetJibunKeyword", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetJibunKeyword", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Name_ExecuteQuery", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Jibun_ExecuteQuery", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_GetList", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_GetListInfo", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Name_GetDetail", [](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Jibun_GetDetail", [](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Create", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_InitEngine", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_ExecuteQuery", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetListInfo", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetDetail", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetKey", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetMode", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetFilter", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetFilterList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetFilter", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetOption", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_DeleteKey", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SelectionCriteria", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityListScroll", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityGasList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetFacilityGasList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetSubList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetJmp", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetAdminCode", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetRouteLink", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetUserPoiList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetJibunKey", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_SetJibunKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_GetJibunKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Name_ExecuteQuery", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Jibun_ExecuteQuery", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Voice_GetList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Voice_GetListInfo", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Name_GetDetail", [this](uint32_t* a, int n) -> uint32_t { return 0; });
+    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Jibun_GetDetail", [this](uint32_t* a, int n) -> uint32_t { return 0; });
 
     // --- zlib (using Android's built-in zlib) ---
-    L.registerApi("zlibce600.dll", "inflateInit_", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("zlibce600.dll", "inflateInit_", [this](uint32_t* a, int n) -> uint32_t {
         return -2; // Z_STREAM_ERROR — stub, navi will handle failure
     });
-    L.registerApi("zlibce600.dll", "inflate", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("zlibce600.dll", "inflate", [this](uint32_t* a, int n) -> uint32_t {
         return -2;
     });
-    L.registerApi("zlibce600.dll", "inflateEnd", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("zlibce600.dll", "inflateEnd", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("zlibce600.dll", "uncompress", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("zlibce600.dll", "uncompress", [this](uint32_t* a, int n) -> uint32_t {
         return -2;
     });
-    L.registerApi("zlibce600.dll", "crc32", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("zlibce600.dll", "crc32", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 
     // --- Mozen.dll (TTS/TPEG engine) ---
-    L.registerApi("Mozen.dll", "?InitMozen@@YAPAXPAX@Z", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("Mozen.dll", "?InitMozen@@YAPAXPAX@Z", [this](uint32_t* a, int n) -> uint32_t {
         LOGI("Mozen: InitMozen(0x%X)", a[0]);
         return 0; // NULL = not initialized
     });
-    L.registerApi("Mozen.dll", "?SendQueryResult@@YAXHPAXH@Z", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("Mozen.dll", "?SendQueryResult@@YAXHPAXH@Z", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
-    L.registerApi("Mozen.dll", "?TPEG_SendMsg@@YAXHPAXH@Z", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("Mozen.dll", "?TPEG_SendMsg@@YAXHPAXH@Z", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });
 }
@@ -2987,14 +2988,14 @@ void WinCEApi::registerOpenGL() {
     }
 
 #define GL_FWD(name, call) \
-    L.registerApi("libGLES_CM.dll", #name, [](uint32_t* a, int n) -> uint32_t { \
+    L.registerApi("libGLES_CM.dll", #name, [this](uint32_t* a, int n) -> uint32_t { \
         if (gl1::name) { call; } return 0; \
     })
 
     GL_FWD(glAlphaFunc, gl1::glAlphaFunc(a[0], u2f(a[1])));
     GL_FWD(glBindTexture, gl1::glBindTexture(a[0], a[1]));
     GL_FWD(glBlendFunc, gl1::glBlendFunc(a[0], a[1]));
-    L.registerApi("libGLES_CM.dll", "glClear", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("libGLES_CM.dll", "glClear", [this](uint32_t* a, int n) -> uint32_t {
         static int c = 0; if (++c <= 3) LOGI("GL: glClear(0x%x) #%d", a[0], c);
         if (gl1::glClear) gl1::glClear(a[0]); return 0;
     });
@@ -3010,13 +3011,13 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glDisable, gl1::glDisable(a[0]));
     GL_FWD(glDisableClientState, gl1::glDisableClientState(a[0]));
 
-    L.registerApi("libGLES_CM.dll", "glDrawArrays", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("libGLES_CM.dll", "glDrawArrays", [this](uint32_t* a, int n) -> uint32_t {
         static int c = 0; if (++c <= 3) LOGI("GL: glDrawArrays(0x%x,%d,%d) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawArrays) gl1::glDrawArrays(a[0], a[1], a[2]);
         gl1::readback();
         return 0;
     });
-    L.registerApi("libGLES_CM.dll", "glDrawElements", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("libGLES_CM.dll", "glDrawElements", [this](uint32_t* a, int n) -> uint32_t {
         if (gl1::glDrawElements) gl1::glDrawElements(a[0], a[1], a[2], (const void*)GPTR(a[3]));
         gl1::readback();
         return 0;
@@ -3027,11 +3028,11 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glFinish, gl1::glFinish());
     GL_FWD(glFrustumf, gl1::glFrustumf(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5])));
 
-    L.registerApi("libGLES_CM.dll", "glGenTextures", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("libGLES_CM.dll", "glGenTextures", [this](uint32_t* a, int n) -> uint32_t {
         if (gl1::glGenTextures) gl1::glGenTextures(a[0], (unsigned*)GPTR(a[1]));
         return 0;
     });
-    L.registerApi("libGLES_CM.dll", "glGetError", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("libGLES_CM.dll", "glGetError", [this](uint32_t* a, int n) -> uint32_t {
         return gl1::glGetError ? gl1::glGetError() : 0;
     });
     GL_FWD(glGetFloatv, gl1::glGetFloatv(a[0], (float*)GPTR(a[1])));
@@ -3073,7 +3074,7 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glViewport, gl1::glViewport(a[0], a[1], a[2], a[3]));
     GL_FWD(glPointSize, gl1::glPointSize(u2f(a[0])));
 
-    L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [this](uint32_t* a, int n) -> uint32_t {
         gl1::readback();
         return 1;
     });
