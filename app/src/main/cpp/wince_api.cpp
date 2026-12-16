@@ -1769,7 +1769,7 @@ void WinCEApi::registerMisc() {
 
     // sprintf / printf family — format string parsing for narrow strings
     // Helper: parse narrow format string with args from thunk array
-    auto narrow_sprintf_impl = [](char* dst, int max_len, const char* fmt, uint32_t* va, int va_count) -> int {
+    auto narrow_sprintf_impl = [this](char* dst, int max_len, const char* fmt, uint32_t* va, int va_count) -> int {
         int di = 0, ai = 0;
         for (int fi = 0; fmt[fi] && di < max_len - 1; fi++) {
             if (fmt[fi] != '%') { dst[di++] = fmt[fi]; continue; }
@@ -1840,7 +1840,7 @@ void WinCEApi::registerMisc() {
         return di;
     };
 
-    L.registerApi("coredll.dll", "sprintf", [narrow_sprintf_impl](uint32_t* a, int n) -> uint32_t {
+    L.registerApi("coredll.dll", "sprintf", [this, narrow_sprintf_impl](uint32_t* a, int n) -> uint32_t {
         if (!a[0] || !a[1]) return 0;
         return narrow_sprintf_impl((char*)GPTR(a[0]), 4096,
                                    (const char*)GPTR(a[1]), &a[2], 6);
@@ -1925,7 +1925,7 @@ void WinCEApi::registerMisc() {
                 out[k] = 0;
                 matched++;
             } else if (fmt[fi] == 'c') {
-                fi++; *(char*)GPTR(a[ai++] = str[si++];
+                fi++; *(char*)GPTR(a[ai++]) = str[si++];
                 matched++;
             } else { fi++; ai++; }
         }
