@@ -93,46 +93,52 @@ struct BASE_RELOCATION {
 
 using ApiFunction = std::function<uint32_t(uint32_t* args, int nargs)>;
 
-struct LoadedModule {
-    std::string name;
-    uint8_t* base;
-    uint32_t size;
-    uint32_t entry_point;
-    uint32_t image_base;
-    bool is_dll;
-};
+static const int MAX_DISPATCH_SLOTS = 2048;
 
-static const int MAX_DISPATCH_SLOTS = 1024;
+class DynarmicEmu;
 
 class PELoader {
 public:
-    PELoader();
+    PELoader(DynarmicEmu& emu);
     ~PELoader();
 
     bool load(const std::string& path, const std::string& name = "");
     bool loadDll(const std::string& path, const std::string& name);
     void registerApi(const std::string& dll, const std::string& func, ApiFunction handler);
+
     uint32_t getEntryPoint() const;
-    uint8_t* getImageBase() const;
+    uint32_t getImageBase() const;
     uint32_t getImageSize() const;
-    LoadedModule* getModule(const std::string& name);
+    uint32_t getModuleBase(const std::string& name) const;
     void addDllSearchDir(const std::string& dir) { dll_dirs_.push_back(dir); }
 
 private:
+    struct LoadedModule {
+        std::string name;
+        uint32_t base_va;  // virtual address in emu memory
+        uint32_t size;
+        uint32_t entry_point; // RVA
+        uint32_t image_base;  // original PE ImageBase
+        bool is_dll;
+    };
+
     const std::unordered_map<uint32_t, std::string>& ordinalNames(const std::string& dll_lower);
     std::vector<std::string> dll_dirs_;
     std::unordered_map<std::string, std::unordered_map<uint32_t, std::string>> ordinal_cache_;
-    bool mapSections(const uint8_t* file_data, size_t file_size, LoadedModule& mod);
+
+    bool parseAndLoad(const uint8_t* file_data, size_t file_size, LoadedModule& mod);
     bool resolveImports(LoadedModule& mod);
     bool applyRelocations(LoadedModule& mod, uint32_t delta);
     uint32_t resolveApiAddress(const std::string& dll, const std::string& func);
-    uint32_t generateThunk(int slot);
+    uint32_t generateThunk(int svc_num);
 
+    DynarmicEmu& emu_;
     std::vector<LoadedModule> modules_;
     std::unordered_map<std::string, std::unordered_map<std::string, ApiFunction>> api_handlers_;
     std::unordered_map<std::string, uint32_t> api_thunks_;
-    uint8_t* thunk_pool_;
-    uint32_t thunk_offset_;
 
-    int next_slot_;
+    static constexpr uint32_t THUNK_BASE = 0x70000000;
+    static constexpr uint32_t THUNK_REGION_SIZE = 64 * 1024;
+    uint32_t thunk_offset_ = 0;
+    int next_svc_ = 1; // SVC 0 reserved
 };

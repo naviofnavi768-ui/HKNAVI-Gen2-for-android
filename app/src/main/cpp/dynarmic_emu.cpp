@@ -1,0 +1,262 @@
+#include "dynarmic_emu.h"
+#include <android/log.h>
+#include <cstring>
+#include <algorithm>
+
+#include "dynarmic/interface/A32/a32.h"
+#include "dynarmic/interface/A32/config.h"
+
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "NaviEmu", __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "NaviEmu", __VA_ARGS__)
+
+class DynarmicEmu::Callbacks : public Dynarmic::A32::UserCallbacks {
+public:
+    DynarmicEmu* emu;
+
+    std::uint8_t MemoryRead8(Dynarmic::A32::VAddr vaddr) override {
+        auto* p = emu->getMemPtr(vaddr);
+        return p ? *p : 0;
+    }
+    std::uint16_t MemoryRead16(Dynarmic::A32::VAddr vaddr) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (!p) return 0;
+        uint16_t v; memcpy(&v, p, 2); return v;
+    }
+    std::uint32_t MemoryRead32(Dynarmic::A32::VAddr vaddr) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (!p) return 0;
+        uint32_t v; memcpy(&v, p, 4); return v;
+    }
+    std::uint64_t MemoryRead64(Dynarmic::A32::VAddr vaddr) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (!p) return 0;
+        uint64_t v; memcpy(&v, p, 8); return v;
+    }
+
+    void MemoryWrite8(Dynarmic::A32::VAddr vaddr, std::uint8_t value) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (p) *p = value;
+    }
+    void MemoryWrite16(Dynarmic::A32::VAddr vaddr, std::uint16_t value) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (p) memcpy(p, &value, 2);
+    }
+    void MemoryWrite32(Dynarmic::A32::VAddr vaddr, std::uint32_t value) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (p) memcpy(p, &value, 4);
+    }
+    void MemoryWrite64(Dynarmic::A32::VAddr vaddr, std::uint64_t value) override {
+        auto* p = emu->getMemPtr(vaddr);
+        if (p) memcpy(p, &value, 8);
+    }
+
+    void InterpreterFallback(Dynarmic::A32::VAddr pc, size_t num_instructions) override {
+        LOGW("InterpreterFallback at %08x (%zu insns)", pc, num_instructions);
+    }
+
+    void CallSVC(std::uint32_t swi) override {
+        auto it = emu->svc_handlers_.find(swi);
+        if (it != emu->svc_handlers_.end()) {
+            auto& regs = emu->jit_->Regs();
+            // R0-R3 are register args, stack args start at [SP]
+            uint32_t sp = regs[13];
+            uint32_t args[8] = {regs[0], regs[1], regs[2], regs[3],
+                                emu->read32(sp), emu->read32(sp + 4),
+                                emu->read32(sp + 8), emu->read32(sp + 12)};
+            uint32_t ret = it->second.handler(args, 8);
+            regs[0] = ret;
+        } else {
+            LOGW("Unhandled SVC #%u at PC=%08x", swi, emu->jit_->Regs()[15]);
+        }
+    }
+
+    void ExceptionRaised(Dynarmic::A32::VAddr pc, Dynarmic::A32::Exception ex) override {
+        LOGW("Exception %d at %08x", (int)ex, pc);
+    }
+
+    void AddTicks(std::uint64_t ticks) override { ticks_left_ -= ticks; }
+    std::uint64_t GetTicksRemaining() override { return ticks_left_; }
+    void resetTicks() { ticks_left_ = 1000000; }
+
+private:
+    std::uint64_t ticks_left_ = 1000000;
+};
+
+DynarmicEmu::DynarmicEmu() : callbacks_(std::make_unique<Callbacks>()) {
+    callbacks_->emu = this;
+}
+
+DynarmicEmu::~DynarmicEmu() {
+    stop();
+}
+
+bool DynarmicEmu::allocateMemory(uint32_t base, uint32_t size) {
+    regions_.push_back({base, size, std::vector<uint8_t>(size, 0)});
+    LOGI("Memory region: %08x - %08x (%u KB)", base, base + size, size / 1024);
+    return true;
+}
+
+bool DynarmicEmu::loadInto(uint32_t addr, const uint8_t* data, size_t len) {
+    auto* r = findRegion(addr);
+    if (!r) return false;
+    uint32_t off = addr - r->base;
+    if (off + len > r->size) return false;
+    memcpy(r->data.data() + off, data, len);
+    return true;
+}
+
+DynarmicEmu::MemRegion* DynarmicEmu::findRegion(uint32_t vaddr) const {
+    for (auto& r : const_cast<std::vector<MemRegion>&>(regions_)) {
+        if (vaddr >= r.base && vaddr < r.base + r.size)
+            return &r;
+    }
+    return nullptr;
+}
+
+uint8_t* DynarmicEmu::getMemPtr(uint32_t vaddr) const {
+    auto* r = findRegion(vaddr);
+    if (!r) return nullptr;
+    return r->data.data() + (vaddr - r->base);
+}
+
+uint32_t DynarmicEmu::read32(uint32_t vaddr) const {
+    auto* p = getMemPtr(vaddr);
+    if (!p) return 0;
+    uint32_t v; memcpy(&v, p, 4); return v;
+}
+
+void DynarmicEmu::write32(uint32_t vaddr, uint32_t val) {
+    auto* p = getMemPtr(vaddr);
+    if (p) memcpy(p, &val, 4);
+}
+
+void DynarmicEmu::registerSvc(uint32_t svc_num, ApiFunction handler, const char* name) {
+    svc_handlers_[svc_num] = {handler, name};
+}
+
+void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
+    Dynarmic::A32::UserConfig config;
+    config.callbacks = callbacks_.get();
+    config.arch_version = Dynarmic::A32::ArchVersion::v7;
+
+    jit_ = std::make_unique<Dynarmic::A32::Jit>(config);
+
+    auto& regs = jit_->Regs();
+    regs[13] = stack_ptr; // SP
+    regs[14] = 0xDEADDEAD; // LR - magic return address
+    regs[15] = entry_point;
+
+    // Set Thumb mode if entry has bit 0 set
+    uint32_t cpsr = jit_->Cpsr();
+    if (entry_point & 1) {
+        cpsr |= (1 << 5); // Thumb bit
+        regs[15] = entry_point & ~1u;
+    }
+    jit_->SetCpsr(cpsr);
+
+    LOGI("Dynarmic: starting execution at %08x (SP=%08x, Thumb=%d)",
+         regs[15], stack_ptr, (entry_point & 1) ? 1 : 0);
+
+    running_ = true;
+    while (running_) {
+        callbacks_->resetTicks();
+        auto halt = jit_->Run();
+
+        if (regs[15] == 0xDEADDEAD || regs[15] == 0xDEADDEAE) {
+            LOGI("Dynarmic: WinMain returned (R0=%08x)", regs[0]);
+            break;
+        }
+    }
+    LOGI("Dynarmic: execution stopped");
+}
+
+uint16_t DynarmicEmu::read16(uint32_t vaddr) const {
+    auto* p = getMemPtr(vaddr);
+    if (!p) return 0;
+    uint16_t v; memcpy(&v, p, 2); return v;
+}
+
+void DynarmicEmu::write16(uint32_t vaddr, uint16_t val) {
+    auto* p = getMemPtr(vaddr);
+    if (p) memcpy(p, &val, 2);
+}
+
+uint32_t DynarmicEmu::callGuest(uint32_t func_addr, uint32_t a0, uint32_t a1,
+                                 uint32_t a2, uint32_t a3) {
+    if (!jit_) return 0;
+
+    auto saved_regs = jit_->Regs();
+    auto saved_cpsr = jit_->Cpsr();
+
+    auto& regs = jit_->Regs();
+    regs[0] = a0;
+    regs[1] = a1;
+    regs[2] = a2;
+    regs[3] = a3;
+    // SP stays the same
+    regs[14] = 0xDEADDEAD;
+
+    if (func_addr & 1) {
+        regs[15] = func_addr & ~1u;
+        uint32_t cpsr = jit_->Cpsr();
+        cpsr |= (1 << 5);
+        jit_->SetCpsr(cpsr);
+    } else {
+        regs[15] = func_addr;
+        uint32_t cpsr = jit_->Cpsr();
+        cpsr &= ~(1 << 5);
+        jit_->SetCpsr(cpsr);
+    }
+
+    while (running_) {
+        callbacks_->resetTicks();
+        jit_->Run();
+        if (jit_->Regs()[15] == 0xDEADDEAD || jit_->Regs()[15] == 0xDEADDEAE)
+            break;
+    }
+
+    uint32_t result = jit_->Regs()[0];
+
+    jit_->Regs() = saved_regs;
+    jit_->SetCpsr(saved_cpsr);
+
+    return result;
+}
+
+void DynarmicEmu::initHeap(uint32_t base, uint32_t size) {
+    heap_base_ = base;
+    heap_size_ = size;
+    heap_offset_ = 0;
+}
+
+uint32_t DynarmicEmu::guestAlloc(uint32_t size) {
+    size = (size + 15) & ~15u; // 16-byte align
+    if (heap_offset_ + size > heap_size_) {
+        LOGW("Guest heap exhausted! offset=%u size=%u max=%u", heap_offset_, size, heap_size_);
+        return 0;
+    }
+    uint32_t addr = heap_base_ + heap_offset_;
+    heap_offset_ += size;
+    return addr;
+}
+
+void DynarmicEmu::guestFree(uint32_t) {
+    // bump allocator - no free
+}
+
+uint32_t DynarmicEmu::hostToGuest(const void* host_ptr) const {
+    auto* p = (const uint8_t*)host_ptr;
+    for (auto& r : const_cast<std::vector<MemRegion>&>(regions_)) {
+        const uint8_t* start = r.data.data();
+        const uint8_t* end = start + r.size;
+        if (p >= start && p < end) {
+            return r.base + (uint32_t)(p - start);
+        }
+    }
+    return 0;
+}
+
+void DynarmicEmu::stop() {
+    running_ = false;
+    if (jit_) jit_->HaltExecution(Dynarmic::HaltReason::UserDefined1);
+}
