@@ -3047,4 +3047,92 @@ void WinCEApi::registerOpenGL() {
     });
 
 #undef GL_FWD
+
+    // EGL functions - the navi may import these from libGLES_CM.dll or libEGL.dll
+    // We already created the pbuffer context, so just return success values
+    auto eglStubGetDisplay = [](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglGetDisplay called");
+        return (uint32_t)(uintptr_t)gl1::dpy;
+    };
+    auto eglStubInitialize = [](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglInitialize called");
+        if (a[1]) *(int*)(uintptr_t)a[1] = 1; // major
+        if (a[2]) *(int*)(uintptr_t)a[2] = 4; // minor
+        return 1; // EGL_TRUE
+    };
+    auto eglStubChooseConfig = [](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglChooseConfig called");
+        // a[0]=dpy, a[1]=attribs, a[2]=configs, a[3]=config_size, a[4]=num_config
+        if (a[2] && a[3] > 0) {
+            *(uint32_t*)(uintptr_t)a[2] = 0x12345678; // fake config handle
+        }
+        if (a[4]) *(int*)(uintptr_t)a[4] = 1;
+        return 1;
+    };
+    auto eglStubCreateWindowSurface = [](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglCreateWindowSurface called");
+        return (uint32_t)(uintptr_t)gl1::surf;
+    };
+    auto eglStubCreateContext = [](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglCreateContext called");
+        return (uint32_t)(uintptr_t)gl1::ctx;
+    };
+    auto eglStubMakeCurrent = [](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglMakeCurrent called");
+        // Ensure our context is current on this thread
+        if (gl1::ctx_ready) {
+            eglMakeCurrent(gl1::dpy, gl1::surf, gl1::surf, gl1::ctx);
+        }
+        return 1;
+    };
+    auto eglStubSwapBuffers = [](uint32_t* a, int n) -> uint32_t {
+        gl1::readback();
+        return 1;
+    };
+    auto eglStubGetError = [](uint32_t* a, int n) -> uint32_t {
+        return 0x3000; // EGL_SUCCESS
+    };
+    auto eglStubDestroySurface = [](uint32_t* a, int n) -> uint32_t { return 1; };
+    auto eglStubDestroyContext = [](uint32_t* a, int n) -> uint32_t { return 1; };
+    auto eglStubTerminate = [](uint32_t* a, int n) -> uint32_t { return 1; };
+    auto eglStubGetConfigAttrib = [](uint32_t* a, int n) -> uint32_t {
+        if (a[2]) *(int*)(uintptr_t)a[3] = 8; // return 8 for most attribs
+        return 1;
+    };
+    auto eglStubQueryString = [](uint32_t* a, int n) -> uint32_t {
+        static const char* ver = "1.4";
+        return (uint32_t)(uintptr_t)ver;
+    };
+
+    // Register for libGLES_CM.dll (WinCE often bundles EGL+GL in one DLL)
+    L.registerApi("libGLES_CM.dll", "eglGetDisplay", eglStubGetDisplay);
+    L.registerApi("libGLES_CM.dll", "eglInitialize", eglStubInitialize);
+    L.registerApi("libGLES_CM.dll", "eglChooseConfig", eglStubChooseConfig);
+    L.registerApi("libGLES_CM.dll", "eglCreateWindowSurface", eglStubCreateWindowSurface);
+    L.registerApi("libGLES_CM.dll", "eglCreateContext", eglStubCreateContext);
+    L.registerApi("libGLES_CM.dll", "eglMakeCurrent", eglStubMakeCurrent);
+    L.registerApi("libGLES_CM.dll", "eglGetError", eglStubGetError);
+    L.registerApi("libGLES_CM.dll", "eglDestroySurface", eglStubDestroySurface);
+    L.registerApi("libGLES_CM.dll", "eglDestroyContext", eglStubDestroyContext);
+    L.registerApi("libGLES_CM.dll", "eglTerminate", eglStubTerminate);
+    L.registerApi("libGLES_CM.dll", "eglGetConfigAttrib", eglStubGetConfigAttrib);
+    L.registerApi("libGLES_CM.dll", "eglQueryString", eglStubQueryString);
+
+    // Also register for libEGL.dll in case navi imports EGL from a separate DLL
+    L.registerApi("libEGL.dll", "eglGetDisplay", eglStubGetDisplay);
+    L.registerApi("libEGL.dll", "eglInitialize", eglStubInitialize);
+    L.registerApi("libEGL.dll", "eglChooseConfig", eglStubChooseConfig);
+    L.registerApi("libEGL.dll", "eglCreateWindowSurface", eglStubCreateWindowSurface);
+    L.registerApi("libEGL.dll", "eglCreateContext", eglStubCreateContext);
+    L.registerApi("libEGL.dll", "eglMakeCurrent", eglStubMakeCurrent);
+    L.registerApi("libEGL.dll", "eglSwapBuffers", eglStubSwapBuffers);
+    L.registerApi("libEGL.dll", "eglGetError", eglStubGetError);
+    L.registerApi("libEGL.dll", "eglDestroySurface", eglStubDestroySurface);
+    L.registerApi("libEGL.dll", "eglDestroyContext", eglStubDestroyContext);
+    L.registerApi("libEGL.dll", "eglTerminate", eglStubTerminate);
+    L.registerApi("libEGL.dll", "eglGetConfigAttrib", eglStubGetConfigAttrib);
+    L.registerApi("libEGL.dll", "eglQueryString", eglStubQueryString);
+
+    // Add GL call logging for first few calls to verify pipeline
+    LOGI("OpenGL + EGL registration complete (%d GL + %d EGL functions)", 42, 13);
 }
