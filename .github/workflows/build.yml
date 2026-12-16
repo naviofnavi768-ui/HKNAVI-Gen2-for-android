@@ -35,6 +35,9 @@ jobs:
         key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
         restore-keys: gradle-
 
+    - name: Install Boost headers
+      run: sudo apt-get install -y libboost-dev
+
     - name: Clone Dynarmic
       run: |
         git clone --depth 1 --recursive https://github.com/yuzu-mirror/dynarmic.git app/src/main/cpp/dynarmic

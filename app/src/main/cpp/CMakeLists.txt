@@ -4,6 +4,10 @@ project("naviemu" LANGUAGES C CXX ASM)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Boost headers for dynarmic (header-only, host path is fine for cross-compile)
+set(Boost_INCLUDE_DIR "/usr/include" CACHE PATH "" FORCE)
+set(Boost_NO_SYSTEM_PATHS OFF CACHE BOOL "" FORCE)
+
 # Dynarmic - only A32 frontend needed
 set(DYNARMIC_FRONTENDS "A32" CACHE STRING "" FORCE)
 set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
