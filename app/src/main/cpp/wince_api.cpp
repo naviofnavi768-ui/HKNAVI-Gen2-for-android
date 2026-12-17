@@ -624,6 +624,24 @@ void WinCEApi::registerWindow() {
         if (it != wndclass_procs_.end()) {
             hwnd_procs_[hwnd] = it->second;
             LOGI("CreateWindowExW: hwnd=0x%X class='%s' wndproc=0x%08X", hwnd, clsName.c_str(), it->second);
+            // Send WM_CREATE to WndProc (lpParam = a[11] = lpCreateParams)
+            uint32_t createStruct = emu_.guestAlloc(48); // CREATESTRUCT is 48 bytes
+            if (createStruct) {
+                uint32_t* cs = (uint32_t*)GPTR(createStruct);
+                cs[0] = a[11]; // lpCreateParams
+                cs[1] = a[10]; // hInstance
+                cs[2] = a[9];  // hMenu
+                cs[3] = a[8];  // hwndParent
+                cs[4] = a[7];  // cy (height)
+                cs[5] = a[6];  // cx (width)
+                cs[6] = a[5];  // y
+                cs[7] = a[4];  // x
+                cs[8] = a[3];  // style
+                cs[9] = a[2];  // lpszName
+                cs[10] = a[1]; // lpszClass
+                cs[11] = a[0]; // dwExStyle
+            }
+            emu_.requestGuestCall(it->second, hwnd, 0x0001/*WM_CREATE*/, 0, createStruct);
         } else {
             LOGI("CreateWindowExW: hwnd=0x%X class='%s' (no wndproc found)", hwnd, clsName.c_str());
         }
