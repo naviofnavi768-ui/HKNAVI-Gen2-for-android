@@ -164,33 +164,8 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
         while (!pending_calls_.empty() && running_) {
             auto call = pending_calls_.front();
             pending_calls_.erase(pending_calls_.begin());
-
-            auto saved_regs = jit_->Regs();
-            auto saved_cpsr = jit_->Cpsr();
-
-            auto& cregs = jit_->Regs();
-            cregs[0] = call.args[0];
-            cregs[1] = call.args[1];
-            cregs[2] = call.args[2];
-            cregs[3] = call.args[3];
-            cregs[14] = 0xDEADDEAD;
-            if (call.func_addr & 1) {
-                cregs[15] = call.func_addr & ~1u;
-                uint32_t c = jit_->Cpsr(); c |= (1 << 5); jit_->SetCpsr(c);
-            } else {
-                cregs[15] = call.func_addr;
-                uint32_t c = jit_->Cpsr(); c &= ~(1 << 5); jit_->SetCpsr(c);
-            }
-
-            while (running_) {
-                callbacks_->resetTicks();
-                jit_->Run();
-                if (jit_->Regs()[15] == 0xDEADDEAD || jit_->Regs()[15] == 0xDEADDEAE)
-                    break;
-            }
-
-            jit_->Regs() = saved_regs;
-            jit_->SetCpsr(saved_cpsr);
+            executeGuestCall(call.func_addr, call.args[0], call.args[1],
+                             call.args[2], call.args[3]);
         }
 
         callbacks_->resetTicks();
@@ -221,6 +196,46 @@ void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
     if (in_svc_ && jit_) {
         jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
     }
+}
+
+void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
+                                    uint32_t a2, uint32_t a3) {
+    if (!jit_ || !running_) return;
+
+    auto saved_regs = jit_->Regs();
+    auto saved_cpsr = jit_->Cpsr();
+
+    auto& cregs = jit_->Regs();
+    cregs[0] = a0;
+    cregs[1] = a1;
+    cregs[2] = a2;
+    cregs[3] = a3;
+    cregs[14] = 0xDEADDEAD;
+    if (func_addr & 1) {
+        cregs[15] = func_addr & ~1u;
+        uint32_t c = jit_->Cpsr(); c |= (1 << 5); jit_->SetCpsr(c);
+    } else {
+        cregs[15] = func_addr;
+        uint32_t c = jit_->Cpsr(); c &= ~(1 << 5); jit_->SetCpsr(c);
+    }
+
+    while (running_) {
+        // Process any nested pending calls first
+        while (!pending_calls_.empty() && running_) {
+            auto call = pending_calls_.front();
+            pending_calls_.erase(pending_calls_.begin());
+            executeGuestCall(call.func_addr, call.args[0], call.args[1],
+                             call.args[2], call.args[3]);
+        }
+
+        callbacks_->resetTicks();
+        jit_->Run();
+        if (jit_->Regs()[15] == 0xDEADDEAD || jit_->Regs()[15] == 0xDEADDEAE)
+            break;
+    }
+
+    jit_->Regs() = saved_regs;
+    jit_->SetCpsr(saved_cpsr);
 }
 
 void DynarmicEmu::initHeap(uint32_t base, uint32_t size) {

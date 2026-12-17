@@ -32,6 +32,10 @@ public:
     void requestGuestCall(uint32_t func_addr, uint32_t a0 = 0, uint32_t a1 = 0,
                           uint32_t a2 = 0, uint32_t a3 = 0);
 
+    // Execute a guest function synchronously (processes nested pending calls)
+    void executeGuestCall(uint32_t func_addr, uint32_t a0 = 0, uint32_t a1 = 0,
+                          uint32_t a2 = 0, uint32_t a3 = 0);
+
     // Guest heap allocator (bump allocator in a dedicated heap region)
     void initHeap(uint32_t base, uint32_t size);
     uint32_t guestAlloc(uint32_t size);
