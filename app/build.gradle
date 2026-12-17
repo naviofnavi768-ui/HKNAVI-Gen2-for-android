@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId "com.euavn.naviemu"
         minSdk 24
-        targetSdk 34
+        targetSdk 25
         versionCode 1
         versionName "1.0"
 
