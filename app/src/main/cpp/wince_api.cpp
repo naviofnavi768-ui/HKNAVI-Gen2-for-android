@@ -2896,10 +2896,7 @@ namespace gl1 {
     static std::atomic<int> draw_count{0};
 
     static void ensureCurrent() {
-        if (!ctx_ready) return;
-        if (eglGetCurrentContext() != ctx) {
-            eglMakeCurrent(dpy, surf, surf, ctx);
-        }
+        // No-op: context stays current on the emu thread after initContext()
     }
 
     static bool load() {
@@ -3015,6 +3012,7 @@ void WinCEApi::registerOpenGL() {
         int c = ++gl1::draw_count;
         if (c <= 3) LOGI("GL: glDrawArrays(0x%x,%d,%d) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawArrays) gl1::glDrawArrays(a[0], a[1], a[2]);
+        gl1::readback();
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDrawElements", [this](uint32_t* a, int n) -> uint32_t {
@@ -3022,6 +3020,7 @@ void WinCEApi::registerOpenGL() {
         int c = ++gl1::draw_count;
         if (c <= 3) LOGI("GL: glDrawElements(0x%x,%d,0x%x) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawElements) gl1::glDrawElements(a[0], a[1], a[2], (const void*)GPTR(a[3]));
+        gl1::readback();
         return 0;
     });
 
