@@ -193,6 +193,13 @@ void DynarmicEmu::write16(uint32_t vaddr, uint16_t val) {
     if (p) memcpy(p, &val, 2);
 }
 
+void DynarmicEmu::requestYield() {
+    yield_requested_ = true;
+    if (in_svc_ && jit_) {
+        jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
+    }
+}
+
 void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
                                     uint32_t a2, uint32_t a3) {
     pending_calls_.push_back({func_addr, {a0, a1, a2, a3}});
@@ -239,7 +246,7 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
         if (yield_requested_) {
             // Thread yielded (Sleep/WaitForSingleObject) — suspend it
             GuestThread gt;
-            std::copy(jit_->Regs().begin(), jit_->Regs().end(), gt.regs.begin());
+            memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
             gt.cpsr = jit_->Cpsr();
             gt.alive = true;
             suspended_threads_.push_back(gt);
@@ -259,7 +266,7 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
         // Max 500 iterations per time slice for thread calls (not main)
         if (depth > 0 && iters >= 500) {
             GuestThread gt;
-            std::copy(jit_->Regs().begin(), jit_->Regs().end(), gt.regs.begin());
+            memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
             gt.cpsr = jit_->Cpsr();
             gt.alive = true;
             suspended_threads_.push_back(gt);
@@ -283,7 +290,7 @@ void DynarmicEmu::runSuspendedThreads() {
         auto& gt = suspended_threads_[i];
         if (!gt.alive) { suspended_threads_.erase(suspended_threads_.begin() + i); continue; }
 
-        std::copy(gt.regs.begin(), gt.regs.end(), jit_->Regs().begin());
+        memcpy(jit_->Regs().data(), gt.regs, sizeof(gt.regs));
         jit_->SetCpsr(gt.cpsr);
 
         yield_requested_ = false;
@@ -307,7 +314,7 @@ void DynarmicEmu::runSuspendedThreads() {
         }
 
         if (gt.alive) {
-            std::copy(jit_->Regs().begin(), jit_->Regs().end(), gt.regs.begin());
+            memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
             gt.cpsr = jit_->Cpsr();
         }
         i++;

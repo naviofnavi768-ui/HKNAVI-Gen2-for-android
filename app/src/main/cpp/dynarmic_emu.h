@@ -71,13 +71,13 @@ private:
 
     // Cooperative thread scheduling
     struct GuestThread {
-        std::array<uint32_t, 16> regs;
+        uint32_t regs[16];
         uint32_t cpsr;
         bool alive = true;
     };
     std::vector<GuestThread> suspended_threads_;
     bool yield_requested_ = false;
 public:
-    void requestYield() { yield_requested_ = true; if (in_svc_ && jit_) jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2); }
+    void requestYield();
     void runSuspendedThreads();
 };
