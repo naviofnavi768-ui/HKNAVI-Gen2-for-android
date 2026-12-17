@@ -9,3 +9,5 @@
 .cxx
 local.properties
 /app/build
+app/src/main/cpp/dynarmic/
+app/src/main/cpp/boost/
