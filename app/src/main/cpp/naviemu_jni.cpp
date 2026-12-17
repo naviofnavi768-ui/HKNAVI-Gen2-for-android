@@ -87,24 +87,25 @@ static void emuThread(std::string exe_path) {
     uint32_t stub_addr = HEAP_BASE + 0x100;
     // ARM mode stub
     uint32_t stub[] = {
-        // LDR R0, [PC, #16]  ; =image_base
-        0xE59F0010,
-        // MOV R1, #0
+        // offset 0: LDR R0, [PC, #20]  ; PC=8, 8+20=28 → image_base
+        0xE59F0014,
+        // offset 4: MOV R1, #0
         0xE3A01000,
-        // LDR R2, [PC, #12]  ; =cmdline_addr
-        0xE59F200C,
-        // MOV R3, #5
+        // offset 8: LDR R2, [PC, #16]  ; PC=16, 16+16=32 → cmdline_addr
+        0xE59F2010,
+        // offset 12: MOV R3, #5 (SW_SHOW)
         0xE3A03005,
-        // BLX to entry (we'll use a register)
-        // LDR R4, [PC, #8]   ; =entry_addr
-        0xE59F4008,
-        // BLX R4
+        // offset 16: LDR R4, [PC, #12]  ; PC=24, 24+12=36 → entry
+        0xE59F400C,
+        // offset 20: BLX R4
         0xE12FFF34,
-        // SVC #0xFFFFFF (exit marker)
+        // offset 24: SVC #0xFFFFFF (exit marker)
         0xEFFFFFFF,
-        // literals:
+        // offset 28: image_base
         image_base,
+        // offset 32: cmdline_addr
         cmdline_addr,
+        // offset 36: entry
         entry,
     };
     g_emu->loadInto(stub_addr, (const uint8_t*)stub, sizeof(stub));
