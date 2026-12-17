@@ -31,7 +31,7 @@ static bool g_crashed = false;
 static constexpr uint32_t STACK_BASE = 0x60000000;
 static constexpr uint32_t STACK_SIZE = 1024 * 1024; // 1MB
 static constexpr uint32_t HEAP_BASE  = 0x50000000;
-static constexpr uint32_t HEAP_SIZE  = 16 * 1024 * 1024; // 16MB
+static constexpr uint32_t HEAP_SIZE  = 128 * 1024 * 1024; // 128MB
 
 static void emuThread(std::string exe_path) {
     LOGI("Emulation thread started: %s", exe_path.c_str());
