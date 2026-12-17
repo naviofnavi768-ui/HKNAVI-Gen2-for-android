@@ -77,10 +77,10 @@ public:
 
     void AddTicks(std::uint64_t ticks) override { ticks_left_ -= ticks; }
     std::uint64_t GetTicksRemaining() override { return ticks_left_; }
-    void resetTicks() { ticks_left_ = 1000000; }
+    void resetTicks() { ticks_left_ = 50000; }
 
 private:
-    std::uint64_t ticks_left_ = 1000000;
+    std::uint64_t ticks_left_ = 50000;
 };
 
 DynarmicEmu::DynarmicEmu() : callbacks_(std::make_unique<Callbacks>()) {
@@ -264,8 +264,8 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
             LOGI("executeGuestCall[%d]: done after %d iters, func=0x%08X", depth, iters, func_addr);
             break;
         }
-        // Max 500 iterations per time slice for thread calls (not main)
-        if (depth > 0 && iters >= 500) {
+        // Max 100 iterations per time slice for thread calls (not main)
+        if (depth > 0 && iters >= 100) {
             GuestThread gt;
             memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
             gt.cpsr = jit_->Cpsr();
