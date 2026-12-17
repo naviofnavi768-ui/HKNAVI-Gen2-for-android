@@ -3030,10 +3030,17 @@ void WinCEApi::registerOpenGL() {
     L.registerApi("libGLES_CM.dll", "glGetString", [this](uint32_t* a, int n) -> uint32_t {
         if (!gl1::glGetString) return 0;
         const char* s = (const char*)gl1::glGetString(a[0]);
-        if (!s) return 0;
+        if (!s) s = "";
         size_t len = strlen(s) + 1;
         uint32_t addr = emu_.guestAlloc(len);
-        if (addr) memcpy(GPTR(addr), s, len);
+        if (!addr) {
+            // Fallback: use a small static guest buffer
+            static uint32_t fallback = 0;
+            if (!fallback) fallback = emu_.guestAlloc(256);
+            if (fallback) { memcpy(GPTR(fallback), s, std::min(len, (size_t)255)); ((char*)GPTR(fallback))[255] = 0; }
+            return fallback;
+        }
+        memcpy(GPTR(addr), s, len);
         return addr;
     });
     GL_FWD(glHint, gl1::glHint(a[0], a[1]));
