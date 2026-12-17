@@ -3076,9 +3076,12 @@ void WinCEApi::runPendingThreads() {
     while (!pending_threads_.empty()) {
         auto t = pending_threads_.front();
         pending_threads_.erase(pending_threads_.begin());
-        LOGI("Running queued thread: start=0x%08X param=0x%08X handle=0x%X",
-             t.startAddr, t.param, t.handle);
-        emu_.requestGuestCall(t.startAddr, t.param);
+        // Allocate a separate 64KB stack for this thread
+        uint32_t thread_stack = emu_.guestAlloc(0x10000);
+        uint32_t thread_sp = thread_stack ? (thread_stack + 0x10000 - 16) : 0;
+        LOGI("Running queued thread: start=0x%08X param=0x%08X handle=0x%X sp=0x%08X",
+             t.startAddr, t.param, t.handle, thread_sp);
+        emu_.requestGuestCall(t.startAddr, t.param, 0, 0, 0, thread_sp);
         LOGI("Queued thread finished: handle=0x%X", t.handle);
     }
 }

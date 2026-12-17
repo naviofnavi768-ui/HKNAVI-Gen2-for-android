@@ -165,7 +165,7 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
             auto call = pending_calls_.front();
             pending_calls_.erase(pending_calls_.begin());
             executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                             call.args[2], call.args[3]);
+                             call.args[2], call.args[3], call.stack_ptr);
         }
 
         // Run suspended threads (cooperative time-slicing)
@@ -201,20 +201,20 @@ void DynarmicEmu::requestYield() {
 }
 
 void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
-                                    uint32_t a2, uint32_t a3) {
-    pending_calls_.push_back({func_addr, {a0, a1, a2, a3}});
+                                    uint32_t a2, uint32_t a3, uint32_t stack_ptr) {
+    pending_calls_.push_back({func_addr, {a0, a1, a2, a3}, stack_ptr});
     if (in_svc_ && jit_) {
         jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
     }
 }
 
 void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
-                                    uint32_t a2, uint32_t a3) {
+                                    uint32_t a2, uint32_t a3, uint32_t stack_ptr) {
     if (!jit_ || !running_) return;
 
     static int depth = 0;
     depth++;
-    LOGI("executeGuestCall[%d]: func=0x%08X a0=0x%X a1=0x%X", depth, func_addr, a0, a1);
+    LOGI("executeGuestCall[%d]: func=0x%08X a0=0x%X a1=0x%X sp=0x%X", depth, func_addr, a0, a1, stack_ptr);
 
     auto saved_regs = jit_->Regs();
     auto saved_cpsr = jit_->Cpsr();
@@ -225,6 +225,7 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
     cregs[2] = a2;
     cregs[3] = a3;
     cregs[14] = 0xDEADDEAD;
+    if (stack_ptr) cregs[13] = stack_ptr;
     if (func_addr & 1) {
         cregs[15] = func_addr & ~1u;
         uint32_t c = jit_->Cpsr(); c |= (1 << 5); jit_->SetCpsr(c);
@@ -240,7 +241,7 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
             auto call = pending_calls_.front();
             pending_calls_.erase(pending_calls_.begin());
             executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                             call.args[2], call.args[3]);
+                             call.args[2], call.args[3], call.stack_ptr);
         }
 
         if (yield_requested_) {
