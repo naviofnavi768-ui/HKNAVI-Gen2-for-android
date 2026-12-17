@@ -75,7 +75,9 @@ public:
         LOGW("Exception %d at %08x", (int)ex, pc);
     }
 
-    void AddTicks(std::uint64_t ticks) override { ticks_left_ -= ticks; }
+    void AddTicks(std::uint64_t ticks) override {
+        if (ticks >= ticks_left_) { ticks_left_ = 0; } else { ticks_left_ -= ticks; }
+    }
     std::uint64_t GetTicksRemaining() override { return ticks_left_; }
     void resetTicks() { ticks_left_ = 50000; }
 
