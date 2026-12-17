@@ -160,13 +160,16 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
 
     running_ = true;
     while (running_) {
-        // Process pending guest calls (queued by SVC handlers via requestGuestCall)
+        // Process pending guest calls
         while (!pending_calls_.empty() && running_) {
             auto call = pending_calls_.front();
             pending_calls_.erase(pending_calls_.begin());
             executeGuestCall(call.func_addr, call.args[0], call.args[1],
                              call.args[2], call.args[3]);
         }
+
+        // Run suspended threads (cooperative time-slicing)
+        runSuspendedThreads();
 
         callbacks_->resetTicks();
         auto halt = jit_->Run();
@@ -224,8 +227,8 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
     }
 
     int iters = 0;
+    yield_requested_ = false;
     while (running_) {
-        // Process any nested pending calls first
         while (!pending_calls_.empty() && running_) {
             auto call = pending_calls_.front();
             pending_calls_.erase(pending_calls_.begin());
@@ -233,19 +236,88 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
                              call.args[2], call.args[3]);
         }
 
+        if (yield_requested_) {
+            // Thread yielded (Sleep/WaitForSingleObject) — suspend it
+            GuestThread gt;
+            std::copy(jit_->Regs().begin(), jit_->Regs().end(), gt.regs.begin());
+            gt.cpsr = jit_->Cpsr();
+            gt.alive = true;
+            suspended_threads_.push_back(gt);
+            LOGI("executeGuestCall[%d]: thread suspended (yield), func=0x%08X iters=%d", depth, func_addr, iters);
+            yield_requested_ = false;
+            break;
+        }
+
         callbacks_->resetTicks();
         jit_->Run();
         iters++;
         uint32_t pc = jit_->Regs()[15];
-        if (pc == 0xDEADDEAD || pc == 0xDEADDEAE)
+        if (pc == 0xDEADDEAD || pc == 0xDEADDEAE) {
+            LOGI("executeGuestCall[%d]: done after %d iters, func=0x%08X", depth, iters, func_addr);
             break;
-        if (iters % 1000 == 0) {
-            LOGI("executeGuestCall[%d]: still running, iters=%d PC=0x%08X", depth, iters, pc);
+        }
+        // Max 500 iterations per time slice for thread calls (not main)
+        if (depth > 0 && iters >= 500) {
+            GuestThread gt;
+            std::copy(jit_->Regs().begin(), jit_->Regs().end(), gt.regs.begin());
+            gt.cpsr = jit_->Cpsr();
+            gt.alive = true;
+            suspended_threads_.push_back(gt);
+            LOGI("executeGuestCall[%d]: thread preempted after %d iters, func=0x%08X", depth, iters, func_addr);
+            break;
         }
     }
-
-    LOGI("executeGuestCall[%d]: done after %d iters, func=0x%08X", depth, iters, func_addr);
     depth--;
+
+    jit_->Regs() = saved_regs;
+    jit_->SetCpsr(saved_cpsr);
+}
+
+void DynarmicEmu::runSuspendedThreads() {
+    if (suspended_threads_.empty()) return;
+
+    auto saved_regs = jit_->Regs();
+    auto saved_cpsr = jit_->Cpsr();
+
+    for (size_t i = 0; i < suspended_threads_.size(); ) {
+        auto& gt = suspended_threads_[i];
+        if (!gt.alive) { suspended_threads_.erase(suspended_threads_.begin() + i); continue; }
+
+        std::copy(gt.regs.begin(), gt.regs.end(), jit_->Regs().begin());
+        jit_->SetCpsr(gt.cpsr);
+
+        yield_requested_ = false;
+        int iters = 0;
+        while (running_ && iters < 200) {
+            while (!pending_calls_.empty() && running_) {
+                auto call = pending_calls_.front();
+                pending_calls_.erase(pending_calls_.begin());
+                executeGuestCall(call.func_addr, call.args[0], call.args[1],
+                                 call.args[2], call.args[3]);
+            }
+            if (yield_requested_) { yield_requested_ = false; break; }
+            callbacks_->resetTicks();
+            jit_->Run();
+            iters++;
+            uint32_t pc = jit_->Regs()[15];
+            if (pc == 0xDEADDEAD || pc == 0xDEADDEAE) {
+                gt.alive = false;
+                break;
+            }
+        }
+
+        if (gt.alive) {
+            std::copy(jit_->Regs().begin(), jit_->Regs().end(), gt.regs.begin());
+            gt.cpsr = jit_->Cpsr();
+        }
+        i++;
+    }
+
+    // Remove dead threads
+    suspended_threads_.erase(
+        std::remove_if(suspended_threads_.begin(), suspended_threads_.end(),
+                        [](const GuestThread& t) { return !t.alive; }),
+        suspended_threads_.end());
 
     jit_->Regs() = saved_regs;
     jit_->SetCpsr(saved_cpsr);

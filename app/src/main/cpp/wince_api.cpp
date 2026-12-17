@@ -104,7 +104,8 @@ void WinCEApi::registerKernel() {
 
     L.registerApi("coredll.dll", "Sleep", [this](uint32_t* a, int n) -> uint32_t {
         runPendingThreads();
-        if (a[0] > 0) usleep(std::min(a[0], (uint32_t)100) * 1000);
+        emu_.requestYield();
+        if (a[0] > 0) usleep(std::min(a[0], (uint32_t)50) * 1000);
         return 0;
     });
 
@@ -169,6 +170,7 @@ void WinCEApi::registerKernel() {
         uint32_t handle = a[0];
         uint32_t timeout_ms = a[1];
         runPendingThreads();
+        emu_.requestYield();
         auto obj = getSyncObject(handle);
         if (!obj) return 0;
         if (obj->type == SyncObject::EVENT) {
@@ -177,8 +179,6 @@ void WinCEApi::registerKernel() {
                 if (!obj->manual_reset) obj->signaled = false;
                 return 0;
             }
-            // Not signaled — in cooperative threading, always return signaled
-            // so the main thread can progress (threads will signal later)
             if (!obj->manual_reset) obj->signaled = false;
             return 0;
         } else if (obj->type == SyncObject::MUTEX) {
