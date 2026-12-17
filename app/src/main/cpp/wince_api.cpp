@@ -167,52 +167,23 @@ void WinCEApi::registerKernel() {
 
     L.registerApi("coredll.dll", "WaitForSingleObject", [this](uint32_t* a, int n) -> uint32_t {
         uint32_t handle = a[0];
-        uint32_t timeout_ms = a[1]; // INFINITE = 0xFFFFFFFF
-        // Run any queued threads before waiting
+        uint32_t timeout_ms = a[1];
         runPendingThreads();
         auto obj = getSyncObject(handle);
-        if (!obj) {
-            // Unknown handle — return immediately (backward compat)
-            return 0; // WAIT_OBJECT_0
-        }
+        if (!obj) return 0;
         if (obj->type == SyncObject::EVENT) {
             std::unique_lock<std::mutex> lk(obj->mtx);
-            if (timeout_ms == 0) {
-                // Non-blocking check
-                if (!obj->signaled) return 0x00000102; // WAIT_TIMEOUT
+            if (obj->signaled) {
                 if (!obj->manual_reset) obj->signaled = false;
-                return 0; // WAIT_OBJECT_0
+                return 0;
             }
-            if (timeout_ms == 0xFFFFFFFF) {
-                // INFINITE wait — cap at 50ms to prevent deadlock
-                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(50),
-                    [&]{ return obj->signaled; });
-                if (!ok) return 0; // pretend signaled to avoid deadlock
-            } else {
-                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
-                    [&]{ return obj->signaled; });
-                if (!ok) return 0x00000102; // WAIT_TIMEOUT
-            }
+            // Not signaled — in cooperative threading, always return signaled
+            // so the main thread can progress (threads will signal later)
             if (!obj->manual_reset) obj->signaled = false;
-            return 0; // WAIT_OBJECT_0
+            return 0;
         } else if (obj->type == SyncObject::MUTEX) {
             std::unique_lock<std::mutex> lk(obj->mtx);
             uint32_t tid = (uint32_t)pthread_self();
-            if (!obj->mutex_owned || obj->owner_tid == tid) {
-                obj->mutex_owned = true;
-                obj->owner_tid = tid;
-                return 0;
-            }
-            if (timeout_ms == 0) return 0x00000102;
-            if (timeout_ms == 0xFFFFFFFF) {
-                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(50),
-                    [&]{ return !obj->mutex_owned; });
-                if (!ok) { obj->mutex_owned = true; obj->owner_tid = tid; return 0; }
-            } else {
-                bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
-                    [&]{ return !obj->mutex_owned; });
-                if (!ok) return 0x00000102;
-            }
             obj->mutex_owned = true;
             obj->owner_tid = tid;
             return 0;
@@ -652,6 +623,9 @@ void WinCEApi::registerWindow() {
     // GetMessageW: fills MSG struct at a[0], filtered by hwnd a[1]
     // MSG: hwnd(0), message(4), wParam(8), lParam(12), time(16), pt.x(20), pt.y(24)
     L.registerApi("coredll.dll", "GetMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        static int gm_count = 0;
+        gm_count++;
+        if (gm_count <= 5) LOGI("GetMessageW called (#%d), queue size=%zu", gm_count, msg_queue_.size());
         runPendingThreads();
         if (quit_posted_.load()) return 0; // WM_QUIT
 
@@ -663,6 +637,7 @@ void WinCEApi::registerWindow() {
             std::lock_guard<std::mutex> lock(msg_mutex_);
             if (!msg_queue_.empty()) {
                 auto& m = msg_queue_.front();
+                LOGI("GetMessageW: dequeue hwnd=0x%X msg=0x%X", m.hwnd, m.message);
                 msg[0] = m.hwnd;
                 msg[1] = m.message;
                 msg[2] = m.wParam;
@@ -752,7 +727,10 @@ void WinCEApi::registerWindow() {
 
         auto it = hwnd_procs_.find(hwnd);
         if (it != hwnd_procs_.end() && it->second) {
+            LOGI("DispatchMessageW: hwnd=0x%X msg=0x%X wndproc=0x%08X", hwnd, message, it->second);
             emu_.requestGuestCall(it->second, hwnd, message, wParam, lParam);
+        } else {
+            LOGI("DispatchMessageW: hwnd=0x%X msg=0x%X (no wndproc)", hwnd, message);
         }
         return 0;
     });
