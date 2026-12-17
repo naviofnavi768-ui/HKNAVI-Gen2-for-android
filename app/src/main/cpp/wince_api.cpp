@@ -103,7 +103,8 @@ void WinCEApi::registerKernel() {
     });
 
     L.registerApi("coredll.dll", "Sleep", [this](uint32_t* a, int n) -> uint32_t {
-        usleep(a[0] * 1000);
+        runPendingThreads();
+        if (a[0] > 0) usleep(std::min(a[0], (uint32_t)100) * 1000);
         return 0;
     });
 
@@ -118,9 +119,10 @@ void WinCEApi::registerKernel() {
     L.registerApi("coredll.dll", "CreateThread", [this](uint32_t* a, int n) -> uint32_t {
         uint32_t startAddr = a[2];
         uint32_t param = a[3];
-        LOGI("CreateThread: start=0x%08X param=0x%08X (stubbed - not creating thread)", startAddr, param);
         HANDLE h = allocHandle();
         if (a[5]) *(uint32_t*)GPTR(a[5]) = h;
+        LOGI("CreateThread: start=0x%08X param=0x%08X handle=0x%X (queued)", startAddr, param, h);
+        pending_threads_.push_back({startAddr, param, h});
         return h;
     });
 
@@ -166,6 +168,8 @@ void WinCEApi::registerKernel() {
     L.registerApi("coredll.dll", "WaitForSingleObject", [this](uint32_t* a, int n) -> uint32_t {
         uint32_t handle = a[0];
         uint32_t timeout_ms = a[1]; // INFINITE = 0xFFFFFFFF
+        // Run any queued threads before waiting
+        runPendingThreads();
         auto obj = getSyncObject(handle);
         if (!obj) {
             // Unknown handle — return immediately (backward compat)
@@ -643,6 +647,7 @@ void WinCEApi::registerWindow() {
     // GetMessageW: fills MSG struct at a[0], filtered by hwnd a[1]
     // MSG: hwnd(0), message(4), wParam(8), lParam(12), time(16), pt.x(20), pt.y(24)
     L.registerApi("coredll.dll", "GetMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        runPendingThreads();
         if (quit_posted_.load()) return 0; // WM_QUIT
 
         uint32_t* msg = (uint32_t*)GPTR(a[0]);
@@ -3080,4 +3085,15 @@ void WinCEApi::registerOpenGL() {
     });
 
 #undef GL_FWD
+}
+
+void WinCEApi::runPendingThreads() {
+    while (!pending_threads_.empty()) {
+        auto t = pending_threads_.front();
+        pending_threads_.erase(pending_threads_.begin());
+        LOGI("Running queued thread: start=0x%08X param=0x%08X handle=0x%X",
+             t.startAddr, t.param, t.handle);
+        emu_.callGuest(t.startAddr, t.param);
+        LOGI("Queued thread finished: handle=0x%X", t.handle);
+    }
 }

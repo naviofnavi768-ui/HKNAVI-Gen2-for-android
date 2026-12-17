@@ -6,6 +6,7 @@
 #include <fstream>
 #include <algorithm>
 #include <iterator>
+#include <deque>
 
 #define TAG "PELoader"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -298,7 +299,7 @@ uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& 
 
             int svc = next_svc_++;
             static int call_count = 0;
-            static std::vector<std::string> name_storage;
+            static std::deque<std::string> name_storage;
             name_storage.push_back(key);
             const char* stored_name = name_storage.back().c_str();
 

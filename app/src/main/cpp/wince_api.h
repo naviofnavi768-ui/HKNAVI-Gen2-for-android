@@ -105,6 +105,15 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<SyncObject>> sync_objects_;
     std::shared_ptr<SyncObject> getSyncObject(uint32_t handle);
 
+    // Cooperative threading: queued thread entries to run during Wait/Sleep
+    struct PendingThread {
+        uint32_t startAddr;
+        uint32_t param;
+        uint32_t handle;
+    };
+    std::vector<PendingThread> pending_threads_;
+    void runPendingThreads();
+
     // FindFirstFile/FindNextFile state
     struct FindContext {
         std::vector<std::string> entries;
