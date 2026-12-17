@@ -2893,6 +2893,14 @@ namespace gl1 {
     static std::vector<uint8_t> px_buf;
     static std::atomic<bool> frame_ready{false};
     static int fb_w = 800, fb_h = 480;
+    static std::atomic<int> draw_count{0};
+
+    static void ensureCurrent() {
+        if (!ctx_ready) return;
+        if (eglGetCurrentContext() != ctx) {
+            eglMakeCurrent(dpy, surf, surf, ctx);
+        }
+    }
 
     static bool load() {
         lib = dlopen("libGLESv1_CM.so", RTLD_NOW);
@@ -2979,13 +2987,14 @@ void WinCEApi::registerOpenGL() {
 
 #define GL_FWD(name, call) \
     L.registerApi("libGLES_CM.dll", #name, [this](uint32_t* a, int n) -> uint32_t { \
-        if (gl1::name) { call; } return 0; \
+        gl1::ensureCurrent(); if (gl1::name) { call; } return 0; \
     })
 
     GL_FWD(glAlphaFunc, gl1::glAlphaFunc(a[0], u2f(a[1])));
     GL_FWD(glBindTexture, gl1::glBindTexture(a[0], a[1]));
     GL_FWD(glBlendFunc, gl1::glBlendFunc(a[0], a[1]));
     L.registerApi("libGLES_CM.dll", "glClear", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
         static int c = 0; if (++c <= 3) LOGI("GL: glClear(0x%x) #%d", a[0], c);
         if (gl1::glClear) gl1::glClear(a[0]); return 0;
     });
@@ -3002,14 +3011,17 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glDisableClientState, gl1::glDisableClientState(a[0]));
 
     L.registerApi("libGLES_CM.dll", "glDrawArrays", [this](uint32_t* a, int n) -> uint32_t {
-        static int c = 0; if (++c <= 3) LOGI("GL: glDrawArrays(0x%x,%d,%d) #%d", a[0],a[1],a[2],c);
+        gl1::ensureCurrent();
+        int c = ++gl1::draw_count;
+        if (c <= 3) LOGI("GL: glDrawArrays(0x%x,%d,%d) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawArrays) gl1::glDrawArrays(a[0], a[1], a[2]);
-        gl1::readback();
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDrawElements", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
+        int c = ++gl1::draw_count;
+        if (c <= 3) LOGI("GL: glDrawElements(0x%x,%d,0x%x) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawElements) gl1::glDrawElements(a[0], a[1], a[2], (const void*)GPTR(a[3]));
-        gl1::readback();
         return 0;
     });
 
@@ -3019,15 +3031,18 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glFrustumf, gl1::glFrustumf(u2f(a[0]), u2f(a[1]), u2f(a[2]), u2f(a[3]), u2f(a[4]), u2f(a[5])));
 
     L.registerApi("libGLES_CM.dll", "glGenTextures", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
         if (gl1::glGenTextures) gl1::glGenTextures(a[0], (unsigned*)GPTR(a[1]));
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glGetError", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
         return gl1::glGetError ? gl1::glGetError() : 0;
     });
     GL_FWD(glGetFloatv, gl1::glGetFloatv(a[0], (float*)GPTR(a[1])));
     GL_FWD(glGetIntegerv, gl1::glGetIntegerv(a[0], (int*)GPTR(a[1])));
     L.registerApi("libGLES_CM.dll", "glGetString", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
         if (!gl1::glGetString) return 0;
         const char* s = (const char*)gl1::glGetString(a[0]);
         if (!s) s = "";
@@ -3072,7 +3087,10 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glPointSize, gl1::glPointSize(u2f(a[0])));
 
     L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
+        static int sc = 0; if (++sc <= 5) LOGI("GL: eglSwapBuffers #%d (draws=%d)", sc, gl1::draw_count.load());
         gl1::readback();
+        gl1::draw_count.store(0);
         return 1;
     });
 
