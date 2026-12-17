@@ -41,8 +41,11 @@ jobs:
     - name: Clone Dynarmic
       run: |
         git clone --depth 1 --recursive https://github.com/yuzu-mirror/dynarmic.git app/src/main/cpp/dynarmic
-        # Patch: replace find_package(Boost) with manual target creation for NDK cross-compile
+        # Patch dynarmic: skip find_package(Boost), we provide the target
         sed -i 's|find_package(Boost 1.57 REQUIRED)|# Boost provided by parent CMakeLists.txt|' app/src/main/cpp/dynarmic/CMakeLists.txt
+
+    - name: Copy Boost headers into project
+      run: cp -r /usr/include/boost app/src/main/cpp/boost
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew

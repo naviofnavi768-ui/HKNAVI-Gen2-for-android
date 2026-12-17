@@ -4,16 +4,16 @@ project("naviemu" LANGUAGES C CXX ASM)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Pre-create Boost::boost target so dynarmic's find_package(Boost) succeeds
-# Boost is header-only; we point it at the host's /usr/include
+# Pre-create Boost::boost target — headers are copied into this directory by CI
+set(BOOST_LOCAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 if(NOT TARGET Boost::boost)
     add_library(Boost::boost INTERFACE IMPORTED)
     set_target_properties(Boost::boost PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "/usr/include"
+        INTERFACE_INCLUDE_DIRECTORIES "${BOOST_LOCAL_DIR}"
     )
 endif()
 set(Boost_FOUND TRUE CACHE BOOL "" FORCE)
-set(Boost_INCLUDE_DIRS "/usr/include" CACHE PATH "" FORCE)
+set(Boost_INCLUDE_DIRS "${BOOST_LOCAL_DIR}" CACHE PATH "" FORCE)
 set(Boost_VERSION_STRING "1.74.0" CACHE STRING "" FORCE)
 
 # Dynarmic - only A32 frontend needed
