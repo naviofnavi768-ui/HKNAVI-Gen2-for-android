@@ -202,6 +202,10 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
                                     uint32_t a2, uint32_t a3) {
     if (!jit_ || !running_) return;
 
+    static int depth = 0;
+    depth++;
+    LOGI("executeGuestCall[%d]: func=0x%08X a0=0x%X a1=0x%X", depth, func_addr, a0, a1);
+
     auto saved_regs = jit_->Regs();
     auto saved_cpsr = jit_->Cpsr();
 
@@ -219,6 +223,7 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
         uint32_t c = jit_->Cpsr(); c &= ~(1 << 5); jit_->SetCpsr(c);
     }
 
+    int iters = 0;
     while (running_) {
         // Process any nested pending calls first
         while (!pending_calls_.empty() && running_) {
@@ -230,9 +235,17 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
 
         callbacks_->resetTicks();
         jit_->Run();
-        if (jit_->Regs()[15] == 0xDEADDEAD || jit_->Regs()[15] == 0xDEADDEAE)
+        iters++;
+        uint32_t pc = jit_->Regs()[15];
+        if (pc == 0xDEADDEAD || pc == 0xDEADDEAE)
             break;
+        if (iters % 1000 == 0) {
+            LOGI("executeGuestCall[%d]: still running, iters=%d PC=0x%08X", depth, iters, pc);
+        }
     }
+
+    LOGI("executeGuestCall[%d]: done after %d iters, func=0x%08X", depth, iters, func_addr);
+    depth--;
 
     jit_->Regs() = saved_regs;
     jit_->SetCpsr(saved_cpsr);
