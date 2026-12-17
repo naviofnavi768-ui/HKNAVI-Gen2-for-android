@@ -58,12 +58,13 @@ public:
         auto it = emu->svc_handlers_.find(swi);
         if (it != emu->svc_handlers_.end()) {
             auto& regs = emu->jit_->Regs();
-            // R0-R3 are register args, stack args start at [SP]
             uint32_t sp = regs[13];
             uint32_t args[8] = {regs[0], regs[1], regs[2], regs[3],
                                 emu->read32(sp), emu->read32(sp + 4),
                                 emu->read32(sp + 8), emu->read32(sp + 12)};
+            emu->in_svc_ = true;
             uint32_t ret = it->second.handler(args, 8);
+            emu->in_svc_ = false;
             regs[0] = ret;
         } else {
             LOGW("Unhandled SVC #%u at PC=%08x", swi, emu->jit_->Regs()[15]);
@@ -159,6 +160,39 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
 
     running_ = true;
     while (running_) {
+        // Process pending guest calls (queued by SVC handlers via requestGuestCall)
+        while (!pending_calls_.empty() && running_) {
+            auto call = pending_calls_.front();
+            pending_calls_.erase(pending_calls_.begin());
+
+            auto saved_regs = jit_->Regs();
+            auto saved_cpsr = jit_->Cpsr();
+
+            auto& cregs = jit_->Regs();
+            cregs[0] = call.args[0];
+            cregs[1] = call.args[1];
+            cregs[2] = call.args[2];
+            cregs[3] = call.args[3];
+            cregs[14] = 0xDEADDEAD;
+            if (call.func_addr & 1) {
+                cregs[15] = call.func_addr & ~1u;
+                uint32_t c = jit_->Cpsr(); c |= (1 << 5); jit_->SetCpsr(c);
+            } else {
+                cregs[15] = call.func_addr;
+                uint32_t c = jit_->Cpsr(); c &= ~(1 << 5); jit_->SetCpsr(c);
+            }
+
+            while (running_) {
+                callbacks_->resetTicks();
+                jit_->Run();
+                if (jit_->Regs()[15] == 0xDEADDEAD || jit_->Regs()[15] == 0xDEADDEAE)
+                    break;
+            }
+
+            jit_->Regs() = saved_regs;
+            jit_->SetCpsr(saved_cpsr);
+        }
+
         callbacks_->resetTicks();
         auto halt = jit_->Run();
 
@@ -181,46 +215,12 @@ void DynarmicEmu::write16(uint32_t vaddr, uint16_t val) {
     if (p) memcpy(p, &val, 2);
 }
 
-uint32_t DynarmicEmu::callGuest(uint32_t func_addr, uint32_t a0, uint32_t a1,
-                                 uint32_t a2, uint32_t a3) {
-    if (!jit_) return 0;
-
-    auto saved_regs = jit_->Regs();
-    auto saved_cpsr = jit_->Cpsr();
-
-    auto& regs = jit_->Regs();
-    regs[0] = a0;
-    regs[1] = a1;
-    regs[2] = a2;
-    regs[3] = a3;
-    // SP stays the same
-    regs[14] = 0xDEADDEAD;
-
-    if (func_addr & 1) {
-        regs[15] = func_addr & ~1u;
-        uint32_t cpsr = jit_->Cpsr();
-        cpsr |= (1 << 5);
-        jit_->SetCpsr(cpsr);
-    } else {
-        regs[15] = func_addr;
-        uint32_t cpsr = jit_->Cpsr();
-        cpsr &= ~(1 << 5);
-        jit_->SetCpsr(cpsr);
+void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
+                                    uint32_t a2, uint32_t a3) {
+    pending_calls_.push_back({func_addr, {a0, a1, a2, a3}});
+    if (in_svc_ && jit_) {
+        jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
     }
-
-    while (running_) {
-        callbacks_->resetTicks();
-        jit_->Run();
-        if (jit_->Regs()[15] == 0xDEADDEAD || jit_->Regs()[15] == 0xDEADDEAE)
-            break;
-    }
-
-    uint32_t result = jit_->Regs()[0];
-
-    jit_->Regs() = saved_regs;
-    jit_->SetCpsr(saved_cpsr);
-
-    return result;
 }
 
 void DynarmicEmu::initHeap(uint32_t base, uint32_t size) {

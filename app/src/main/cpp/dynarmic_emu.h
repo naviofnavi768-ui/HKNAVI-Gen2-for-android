@@ -27,9 +27,10 @@ public:
     void write32(uint32_t vaddr, uint32_t val);
     void write16(uint32_t vaddr, uint16_t val);
 
-    // Call a guest function from within an SVC handler (re-entrant)
-    uint32_t callGuest(uint32_t func_addr, uint32_t a0 = 0, uint32_t a1 = 0,
-                       uint32_t a2 = 0, uint32_t a3 = 0);
+    // Queue a guest function call (safe to call from SVC handlers - non-reentrant)
+    // The call will be executed between Jit::Run() iterations
+    void requestGuestCall(uint32_t func_addr, uint32_t a0 = 0, uint32_t a1 = 0,
+                          uint32_t a2 = 0, uint32_t a3 = 0);
 
     // Guest heap allocator (bump allocator in a dedicated heap region)
     void initHeap(uint32_t base, uint32_t size);
@@ -56,4 +57,11 @@ private:
     bool running_ = false;
 
     uint32_t heap_base_ = 0, heap_size_ = 0, heap_offset_ = 0;
+
+    struct PendingGuestCall {
+        uint32_t func_addr;
+        uint32_t args[4];
+    };
+    std::vector<PendingGuestCall> pending_calls_;
+    bool in_svc_ = false;
 };

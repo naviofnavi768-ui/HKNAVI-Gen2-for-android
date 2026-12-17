@@ -736,7 +736,7 @@ void WinCEApi::registerWindow() {
         return TRUE_VAL;
     });
 
-    // DispatchMessageW: call WndProc(hwnd, msg, wParam, lParam) directly
+    // DispatchMessageW: queue WndProc call (Dynarmic Jit is not reentrant)
     L.registerApi("coredll.dll", "DispatchMessageW", [this](uint32_t* a, int n) -> uint32_t {
         if (!a[0]) return 0;
         uint32_t* msg = (uint32_t*)GPTR(a[0]);
@@ -747,7 +747,7 @@ void WinCEApi::registerWindow() {
 
         auto it = hwnd_procs_.find(hwnd);
         if (it != hwnd_procs_.end() && it->second) {
-            return emu_.callGuest(it->second, hwnd, message, wParam, lParam);
+            emu_.requestGuestCall(it->second, hwnd, message, wParam, lParam);
         }
         return 0;
     });
@@ -759,9 +759,11 @@ void WinCEApi::registerWindow() {
     });
 
     L.registerApi("coredll.dll", "SendMessageW", [this](uint32_t* a, int n) -> uint32_t {
+        // Queue the message instead of calling WndProc directly (Dynarmic Jit is not reentrant)
         auto it = hwnd_procs_.find(a[0]);
         if (it != hwnd_procs_.end() && it->second) {
-            return emu_.callGuest(it->second, a[0], a[1], a[2], a[3]);
+            std::lock_guard<std::mutex> lock(msg_mutex_);
+            msg_queue_.push_back({a[0], a[1], a[2], a[3]});
         }
         return 0;
     });
@@ -2724,7 +2726,7 @@ void WinCEApi::registerMisc() {
         return (dst[0] < dst[2] && dst[1] < dst[3]) ? TRUE_VAL : 0;
     });
     L.registerApi("coredll.dll", "CallWindowProcW", [this](uint32_t* a, int n) -> uint32_t {
-        if (a[0]) return emu_.callGuest(a[0], a[1], a[2], a[3], a[4]);
+        if (a[0]) emu_.requestGuestCall(a[0], a[1], a[2], a[3]);
         return 0;
     });
     L.registerApi("coredll.dll", "GetTextMetricsW", [this](uint32_t* a, int n) -> uint32_t {
@@ -3093,7 +3095,7 @@ void WinCEApi::runPendingThreads() {
         pending_threads_.erase(pending_threads_.begin());
         LOGI("Running queued thread: start=0x%08X param=0x%08X handle=0x%X",
              t.startAddr, t.param, t.handle);
-        emu_.callGuest(t.startAddr, t.param);
+        emu_.requestGuestCall(t.startAddr, t.param);
         LOGI("Queued thread finished: handle=0x%X", t.handle);
     }
 }
