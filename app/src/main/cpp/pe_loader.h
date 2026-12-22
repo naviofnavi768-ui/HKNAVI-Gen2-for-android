@@ -108,6 +108,9 @@ public:
     // Implement an API with ARM code executed by the guest itself
     void registerNative(const std::string& dll, const std::string& func, const std::vector<uint32_t>& code);
 
+    // Address guest code can call to reach an API, or 0
+    uint32_t getApiAddress(const std::string& dll, const std::string& func) { return resolveApiAddress(dll, func); }
+
     uint32_t getEntryPoint() const;
     uint32_t getImageBase() const;
     uint32_t getImageSize() const;

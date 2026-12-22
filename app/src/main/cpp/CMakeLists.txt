@@ -29,6 +29,8 @@ add_library(naviemu SHARED
     naviemu_jni.cpp
     pe_loader.cpp
     wince_api.cpp
+    wince_window.cpp
+    wince_text.cpp
     vfs.cpp
     gps_bridge.cpp
     gl_bridge.cpp
@@ -47,4 +49,5 @@ target_link_libraries(naviemu
     GLESv1_CM
     GLESv2
     OpenSLES
+    z
 )

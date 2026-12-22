@@ -46,3 +46,17 @@ __attribute__((naked)) void guest_setjmp(void) {
 __attribute__((naked)) void guest_longjmp(void) {
     __asm__("mov r2, r0\n movs r0, r1\n moveq r0, #1\n ldmia r2, {r4-r11, sp, lr}\n bx lr\n");
 }
+
+// Prologue for APIs that must call guest functions (window procedures) before returning.
+// The first word's SVC number is replaced per API. The handler returns its result in r0 and
+// in r1 either 0 or a list of {function, r0, r1, r2, r3} ended by a zero word. SVC 0xF00001
+// receives (last result, list, r0) and yields the final result and possibly another list.
+__attribute__((naked)) void call_out(void) {
+    __asm__("svc #0xF00000\n"
+            "1: cmp r1, #0\n bxeq lr\n"
+            "push {r4-r6, lr}\n mov r4, r0\n mov r5, r1\n mov r6, r1\n"
+            "2: ldr r12, [r6]\n cmp r12, #0\n beq 3f\n"
+            "ldmib r6, {r0-r3}\n blx r12\n add r6, r6, #20\n b 2b\n"
+            "3: mov r1, r5\n mov r2, r4\n svc #0xF00001\n"
+            "pop {r4-r6, lr}\n b 1b\n");
+}

@@ -199,7 +199,8 @@ Java_com_euavn_naviemu_NaviEngine_nativeUpdateGps(JNIEnv* env, jobject thiz,
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeTouchEvent(JNIEnv* env, jobject thiz,
     jint action, jfloat x, jfloat y) {
-    LOGI("Touch: action=%d x=%.0f y=%.0f", action, x, y);
+    if (action != 2) LOGI("Touch: action=%d x=%.0f y=%.0f", action, x, y);
+    if (g_api) g_api->postTouch(action, x, y);
 }
 
 JNIEXPORT void JNICALL

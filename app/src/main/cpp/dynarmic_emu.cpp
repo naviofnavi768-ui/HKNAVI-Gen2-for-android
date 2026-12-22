@@ -88,6 +88,7 @@ public:
             }
             emu->idle_retries_ = 0;
             regs[0] = ret;
+            regs[1] = args[1]; // high word of 64-bit results, remainder of divisions
         } else {
             LOGW("Unhandled SVC #%u at PC=%08x", swi, emu->jit_->Regs()[15]);
         }
@@ -295,6 +296,11 @@ void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
     if (in_svc_ && jit_) {
         jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
     }
+}
+
+uint32_t DynarmicEmu::svcArg(int i) {
+    auto& regs = jit_->Regs();
+    return i < 4 ? regs[i] : read32(regs[13] + (i - 4) * 4);
 }
 
 bool DynarmicEmu::waitBlock(uint32_t timeout_ms) {

@@ -1,6 +1,9 @@
 #pragma once
 #include "pe_loader.h"
 #include <string>
+#include <cstdio>
+#include <functional>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -39,6 +42,7 @@ struct WinTimer {
     uint32_t id;
     uint32_t interval_ms;
     std::chrono::steady_clock::time_point next_fire;
+    uint32_t proc = 0;
 };
 
 struct WinMsg {
@@ -60,11 +64,16 @@ public:
 
     DynarmicEmu& emu() { return emu_; }
 
+    // Called from the UI thread with 800x480 screen coordinates and a MotionEvent action
+    void postTouch(int action, float x, float y);
+
 private:
     void registerKernel();
     void registerFile();
     void registerGdi();
     void registerWindow();
+    void registerTimers();
+    void registerText();
     void registerComm();
     void registerMisc();
     void registerOpenGL();
@@ -79,14 +88,45 @@ private:
 
     // Window management
     std::unordered_map<std::string, uint32_t> wndclass_procs_; // className -> wndproc addr
-    std::unordered_map<uint32_t, uint32_t> hwnd_procs_;        // hwnd -> wndproc addr
-    uint32_t main_hwnd_ = 0;
+    std::unordered_map<uint32_t, std::string> class_atoms_;
+    struct Window {
+        uint32_t proc = 0, parent = 0, owner = 0, id = 0, style = 0, ex_style = 0, tid = 0, z = 0;
+        int32_t x = 0, y = 0, w = 0, h = 0; // relative to the parent
+        bool dirty = false;
+        std::string cls, title;
+        std::map<int32_t, uint32_t> longs;
+    };
+    std::map<uint32_t, Window> windows_; // ordered, so that children paint after their parents
+    uint32_t main_hwnd_ = 0, focus_hwnd_ = 0, active_hwnd_ = 0, capture_hwnd_ = 0, touch_hwnd_ = 0;
+    uint32_t next_z_ = 0, next_timer_ = 0;
+    Window* window(uint32_t hwnd);
+    void windowOrigin(uint32_t hwnd, int32_t& x, int32_t& y);
+    bool windowShown(uint32_t hwnd);
+    void invalidate(uint32_t hwnd); // 0: all windows
+    void setWindowPos(uint32_t hwnd, int32_t x, int32_t y, int32_t w, int32_t h);
+    void showWindow(uint32_t hwnd, bool show);
+    uint32_t hitTest(int32_t x, int32_t y);
+    void translateTouches();
+    bool nextMessage(uint32_t* msg, uint32_t hwnd, uint32_t min, uint32_t max, bool remove);
+
+    // Guest functions called before an API returns
+    struct GuestCall { uint32_t func, a0, a1, a2, a3; };
+    std::vector<GuestCall> out_calls_;
+    std::function<uint32_t(uint32_t)> out_then_;
+    std::unordered_map<uint32_t, std::function<uint32_t(uint32_t)>> out_lists_;
+    void registerCallOut(const char* name, std::function<uint32_t(uint32_t*)> handler);
+    void callGuest(uint32_t func, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
+    void callWindow(uint32_t hwnd, uint32_t msg, uint32_t wparam, uint32_t lparam);
+    void flushGuestCalls(uint32_t* a);
+
+    static FILE* hostFile(uint32_t handle);
 
     // Message queue
     std::mutex msg_mutex_;
     std::vector<WinMsg> msg_queue_;
     std::atomic<bool> quit_posted_{false};
-    int paint_counter_ = 0;
+    struct Touch { int action; int32_t x, y; };
+    std::vector<Touch> touches_;
 
     // Timers
     std::mutex timer_mutex_;
