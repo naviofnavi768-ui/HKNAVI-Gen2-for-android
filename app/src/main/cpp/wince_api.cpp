@@ -1744,11 +1744,11 @@ void WinCEApi::registerMisc() {
         return 0;
     });
     L.registerApi("coredll.dll", "EventModify", [this](uint32_t* a, int n) -> uint32_t {
-        // a[0] = handle, a[1] = action (1=SET, 2=RESET, 3=PULSE)
+        // a[0] = handle, a[1] = action (EVENT_PULSE 1, EVENT_RESET 2, EVENT_SET 3 in CE's kfuncs.h)
         auto obj = getSyncObject(a[0]);
         if (!obj || obj->type != SyncObject::EVENT) return TRUE_VAL;
         uint32_t action = a[1];
-        if (action == 1) { // EVENT_SET
+        if (action == 3) { // EVENT_SET
             {
                 std::lock_guard<std::mutex> lk(obj->mtx);
                 obj->signaled = true;
@@ -1758,7 +1758,7 @@ void WinCEApi::registerMisc() {
         } else if (action == 2) { // EVENT_RESET
             std::lock_guard<std::mutex> lk(obj->mtx);
             obj->signaled = false;
-        } else if (action == 3) { // EVENT_PULSE
+        } else if (action == 1) { // EVENT_PULSE
             {
                 std::lock_guard<std::mutex> lk(obj->mtx);
                 obj->signaled = true;
