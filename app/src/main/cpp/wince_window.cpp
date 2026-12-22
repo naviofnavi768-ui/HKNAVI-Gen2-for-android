@@ -63,6 +63,11 @@ void WinCEApi::callWindow(uint32_t hwnd, uint32_t msg, uint32_t wparam, uint32_t
     static std::unordered_map<uint64_t, int> seen;
     if (++seen[((uint64_t)hwnd << 32) | msg] <= 2)
         LOGI("WndProc: hwnd=0x%X msg=0x%X w=0x%X l=0x%X proc=0x%08X", hwnd, msg, wparam, lparam, w->proc);
+    // Record how the first few paints are carried out. 0xA003 is the program's own redraw message.
+    if (msg == 0xA003 || (msg == WM_PAINT && hwnd == main_hwnd_)) {
+        static std::unordered_map<uint32_t, int> traced;
+        if (++traced[hwnd] <= 3) loader_.traceCalls(250);
+    }
     callGuest(w->proc, hwnd, msg, wparam, lparam);
 }
 

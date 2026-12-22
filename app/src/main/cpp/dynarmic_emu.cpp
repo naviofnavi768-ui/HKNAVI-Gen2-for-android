@@ -303,6 +303,8 @@ uint32_t DynarmicEmu::svcArg(int i) {
     return i < 4 ? regs[i] : read32(regs[13] + (i - 4) * 4);
 }
 
+uint32_t DynarmicEmu::svcCaller() const { return jit_->Regs()[14]; }
+
 bool DynarmicEmu::waitBlock(uint32_t timeout_ms) {
     using namespace std::chrono;
     const auto now = steady_clock::now();

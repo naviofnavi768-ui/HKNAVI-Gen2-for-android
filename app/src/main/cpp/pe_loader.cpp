@@ -283,6 +283,11 @@ void PELoader::registerApi(const std::string& dll, const std::string& func, ApiF
     api_handlers_[dll_lower][func] = handler;
 }
 
+void PELoader::traceCalls(int calls) {
+    trace_left_ = calls;
+    trace_tid_ = emu_.currentThread();
+}
+
 void PELoader::registerNative(const std::string& dll, const std::string& func,
                               const std::vector<uint32_t>& code) {
     std::string key = dll;
@@ -321,7 +326,7 @@ uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& 
             name_storage.push_back(key);
             const char* stored_name = name_storage.back().c_str();
 
-            emu_.registerSvc(svc, [handler = fit->second, stored_name](uint32_t* args, int nargs) -> uint32_t {
+            emu_.registerSvc(svc, [this, handler = fit->second, stored_name](uint32_t* args, int nargs) -> uint32_t {
                 static int total = 0;
                 static std::unordered_map<const char*, bool> seen;
                 total++;
@@ -334,7 +339,20 @@ uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& 
                     __android_log_print(ANDROID_LOG_INFO, "PELoader",
                         "API call: %s (total=%d)", stored_name, total);
                 }
-                return handler(args, nargs);
+                // Waiting calls are re-issued until they finish and would use up the trace
+                if (trace_left_ <= 0 || emu_.currentThread() != trace_tid_ ||
+                    strstr(stored_name, "GetMessage") || strstr(stored_name, "WaitFor"))
+                    return handler(args, nargs);
+                trace_left_--;
+                uint32_t in[10];
+                std::copy_n(args, 10, in);
+                const uint32_t caller = emu_.svcCaller();
+                const uint32_t ret = handler(args, nargs);
+                const char* bang = strchr(stored_name, '!');
+                __android_log_print(ANDROID_LOG_INFO, "Trace",
+                    "%08X %s(%X %X %X %X %X %X %X %X %X %X) = %X", caller, bang ? bang + 1 : stored_name,
+                    in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], in[9], ret);
+                return ret;
             }, stored_name);
 
             uint32_t addr = generateThunk(svc);

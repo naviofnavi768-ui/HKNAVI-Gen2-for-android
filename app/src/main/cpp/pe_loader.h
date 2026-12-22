@@ -108,6 +108,9 @@ public:
     // Implement an API with ARM code executed by the guest itself
     void registerNative(const std::string& dll, const std::string& func, const std::vector<uint32_t>& code);
 
+    // Log the next `calls` API calls made by the current thread, with arguments and callers
+    void traceCalls(int calls);
+
     // Address guest code can call to reach an API, or 0
     uint32_t getApiAddress(const std::string& dll, const std::string& func) { return resolveApiAddress(dll, func); }
 
@@ -146,4 +149,6 @@ private:
     static constexpr uint32_t THUNK_REGION_SIZE = 64 * 1024;
     uint32_t thunk_offset_ = 0;
     int next_svc_ = 1; // SVC 0 reserved
+    int trace_left_ = 0;
+    uint32_t trace_tid_ = 0;
 };
