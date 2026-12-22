@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <vector>
 #include <unordered_map>
@@ -73,11 +74,25 @@ private:
     // Cooperative thread scheduling
     struct GuestThread {
         uint32_t regs[16];
+        uint32_t ext_regs[64];
         uint32_t cpsr;
+        uint32_t fpscr;
         bool alive = true;
+        bool running = false;
     };
     std::vector<GuestThread> suspended_threads_;
     bool yield_requested_ = false;
+    int suspended_depth_ = 0;
+
+    // Guest functions return here; the SVC at this address reports completion
+    uint32_t return_stub_ = 0;
+    bool guest_returned_ = false;
+
+    std::unique_ptr<std::array<uint8_t*, 1 << 20>> page_table_;
+
+    GuestThread saveContext() const;
+    void loadContext(const GuestThread& t);
+    void runPendingCalls();
 public:
     void requestYield();
     void runSuspendedThreads();

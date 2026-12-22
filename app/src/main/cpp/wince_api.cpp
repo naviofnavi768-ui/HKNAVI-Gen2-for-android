@@ -2,6 +2,7 @@
 #include "dynarmic_emu.h"
 #include "vfs.h"
 #include "gps_bridge.h"
+#include "pvrtc.h"
 #include <dlfcn.h>
 #include <EGL/egl.h>
 #include <android/log.h>
@@ -2883,6 +2884,14 @@ namespace gl1 {
     static V_iiii glViewport;
     static V_f glPointSize;
     static V_iiiiuuP glReadPixels;
+    typedef void (*V_uiuiiiiP)(unsigned, int, unsigned, int, int, int, int, const void*);
+    typedef void (*V_uPcf)(unsigned, const float*);
+    static V_uiuiiiiP glCompressedTexImage2D;
+    static V_uf glFogf;
+    static V_uPcf glFogfv;
+    static V_u glFrontFace;
+    static V_f glLineWidth;
+    static V_Pf glMultMatrixf;
 
     static bool loaded = false;
     static EGLDisplay dpy = EGL_NO_DISPLAY;
@@ -2895,8 +2904,15 @@ namespace gl1 {
     static int fb_w = 800, fb_h = 480;
     static std::atomic<int> draw_count{0};
 
+    static bool initContext();
+
+    // EGL contexts are bound per thread, so create it on the emu thread at the first GL call
     static void ensureCurrent() {
-        // No-op: context stays current on the emu thread after initContext()
+        static bool tried = false;
+        if (tried) return;
+        tried = true;
+        if (loaded && initContext()) LOGI("GL ES 1.1 pbuffer context ready (%dx%d)", fb_w, fb_h);
+        else LOGW("GL ES 1.1 context creation failed: 0x%x", eglGetError());
     }
 
     static bool load() {
@@ -2917,6 +2933,8 @@ namespace gl1 {
         L(glTexEnvf) L(glTexEnvi) L(glTexImage2D) L(glTexParameterf)
         L(glTexParameteri) L(glTexSubImage2D) L(glTranslatef)
         L(glVertexPointer) L(glViewport) L(glPointSize) L(glReadPixels)
+        L(glCompressedTexImage2D) L(glFogf) L(glFogfv) L(glFrontFace)
+        L(glLineWidth) L(glMultMatrixf)
 #undef L
         loaded = true;
         return true;
@@ -2946,13 +2964,48 @@ namespace gl1 {
         return true;
     }
 
+    static void logErrors(const char* where) {
+        static int logged = 0;
+        for (unsigned e; ctx_ready && logged < 30 && (e = glGetError()) != 0; logged++)
+            LOGW("GL error 0x%x at %s", e, where);
+    }
+
+    static void compressedTexImage2D(unsigned target, int level, unsigned fmt, int w, int h,
+                                     int size, const uint8_t* data) {
+        static int c = 0;
+        if (++c <= 10) LOGI("GL: glCompressedTexImage2D level=%d fmt=0x%x %dx%d size=%d", level, fmt, w, h, size);
+        const bool is_pvrtc = fmt >= 0x8C00 && fmt <= 0x8C03;
+        if (!is_pvrtc) {
+            glCompressedTexImage2D(target, level, fmt, w, h, 0, size, data);
+        } else {
+            const bool bpp2 = fmt & 1, has_alpha = fmt & 2;
+            const bool pot = w > 0 && h > 0 && !(w & (w - 1)) && !(h & (h - 1));
+            if (!data || !pot || size < 0 || (size_t)size < pvrtc::dataSize(w, h, bpp2)) {
+                LOGW("GL: bad PVRTC upload %dx%d size=%d", w, h, size);
+                return;
+            }
+            auto px = pvrtc::decode(data, w, h, bpp2);
+            if (!has_alpha) for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+            glTexImage2D(target, level, 0x1908, w, h, 0, 0x1908, 0x1401, px.data());
+        }
+        logErrors("glCompressedTexImage2D");
+    }
+
     static void readback() {
         if (!ctx_ready) return;
-        glFinish();
+        static std::vector<uint8_t> raw(fb_w * fb_h * 4);
+        glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, raw.data());
+        const size_t stride = fb_w * 4;
+        static int rc = 0;
+        if (++rc <= 5 || rc % 100 == 0) {
+            size_t lit = 0;
+            for (size_t i = 0; i < raw.size(); i += 4) lit += (raw[i] | raw[i + 1] | raw[i + 2]) != 0;
+            LOGI("GL: frame #%d non-black pixels: %zu/%d", rc, lit, fb_w * fb_h);
+        }
         std::lock_guard<std::mutex> lk(px_mutex);
-        glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, px_buf.data());
-        static int rc = 0; if (++rc <= 3) LOGI("GL: readback #%d, first pixel: %02x%02x%02x%02x",
-            rc, px_buf[0], px_buf[1], px_buf[2], px_buf[3]);
+        // glReadPixels is bottom-up; the display texture is top-down
+        for (int y = 0; y < fb_h; y++)
+            memcpy(&px_buf[y * stride], &raw[(fb_h - 1 - y) * stride], stride);
         frame_ready.store(true, std::memory_order_release);
     }
 }
@@ -2969,18 +3022,8 @@ uint8_t* WinCEApi::getGLFrame(int* w, int* h) {
 void WinCEApi::registerOpenGL() {
     auto& L = loader_;
 
-    // Try to load GLES1 functions and create EGL context at registration time
-    // (this runs on the emu thread before WinMain)
-    if (gl1::load()) {
-        LOGI("GLES1 functions loaded via dlsym");
-        if (gl1::initContext()) {
-            LOGI("GL ES 1.1 pbuffer context ready (%dx%d)", gl1::fb_w, gl1::fb_h);
-        } else {
-            LOGI("GL ES 1.1 context creation failed");
-        }
-    } else {
-        LOGI("Failed to load libGLESv1_CM.so via dlsym");
-    }
+    if (gl1::load()) LOGI("GLES1 functions loaded via dlsym");
+    else LOGW("Failed to load libGLESv1_CM.so via dlsym");
 
 #define GL_FWD(name, call) \
     L.registerApi("libGLES_CM.dll", #name, [this](uint32_t* a, int n) -> uint32_t { \
@@ -3012,7 +3055,6 @@ void WinCEApi::registerOpenGL() {
         int c = ++gl1::draw_count;
         if (c <= 3) LOGI("GL: glDrawArrays(0x%x,%d,%d) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawArrays) gl1::glDrawArrays(a[0], a[1], a[2]);
-        gl1::readback();
         return 0;
     });
     L.registerApi("libGLES_CM.dll", "glDrawElements", [this](uint32_t* a, int n) -> uint32_t {
@@ -3020,7 +3062,6 @@ void WinCEApi::registerOpenGL() {
         int c = ++gl1::draw_count;
         if (c <= 3) LOGI("GL: glDrawElements(0x%x,%d,0x%x) #%d", a[0],a[1],a[2],c);
         if (gl1::glDrawElements) gl1::glDrawElements(a[0], a[1], a[2], (const void*)GPTR(a[3]));
-        gl1::readback();
         return 0;
     });
 
@@ -3076,21 +3117,82 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glTexCoordPointer, gl1::glTexCoordPointer(a[0], a[1], a[2], (const void*)GPTR(a[3])));
     GL_FWD(glTexEnvf, gl1::glTexEnvf(a[0], a[1], u2f(a[2])));
     GL_FWD(glTexEnvi, gl1::glTexEnvi(a[0], a[1], a[2]));
-    GL_FWD(glTexImage2D, gl1::glTexImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)GPTR(a[8])));
+    L.registerApi("libGLES_CM.dll", "glTexImage2D", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
+        static int c = 0;
+        if (++c <= 10) LOGI("GL: glTexImage2D level=%d ifmt=0x%x %dx%d fmt=0x%x type=0x%x", a[1], a[2], a[3], a[4], a[6], a[7]);
+        if (gl1::glTexImage2D) gl1::glTexImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)GPTR(a[8]));
+        gl1::logErrors("glTexImage2D");
+        return 0;
+    });
+    L.registerApi("libGLES_CM.dll", "glCompressedTexImage2D", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
+        if (gl1::loaded) gl1::compressedTexImage2D(a[0], a[1], a[2], a[3], a[4], a[6], GPTR(a[7]));
+        return 0;
+    });
+    // Every ES 1.1 texture parameter is an enum or boolean, which the fixed-point entry point passes unscaled
+    L.registerApi("libGLES_CM.dll", "glTexParameterx", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
+        if (gl1::glTexParameteri) gl1::glTexParameteri(a[0], a[1], a[2]);
+        return 0;
+    });
+    GL_FWD(glFogf, gl1::glFogf(a[0], u2f(a[1])));
+    GL_FWD(glFogfv, gl1::glFogfv(a[0], (const float*)GPTR(a[1])));
+    GL_FWD(glFrontFace, gl1::glFrontFace(a[0]));
+    GL_FWD(glLineWidth, gl1::glLineWidth(u2f(a[0])));
+    GL_FWD(glMultMatrixf, gl1::glMultMatrixf((const float*)GPTR(a[0])));
+    GL_FWD(glReadPixels, gl1::glReadPixels(a[0], a[1], a[2], a[3], a[4], a[5], GPTR(a[6])));
     GL_FWD(glTexParameterf, gl1::glTexParameterf(a[0], a[1], u2f(a[2])));
     GL_FWD(glTexParameteri, gl1::glTexParameteri(a[0], a[1], a[2]));
     GL_FWD(glTexSubImage2D, gl1::glTexSubImage2D(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], (const void*)GPTR(a[8])));
     GL_FWD(glTranslatef, gl1::glTranslatef(u2f(a[0]), u2f(a[1]), u2f(a[2])));
     GL_FWD(glVertexPointer, gl1::glVertexPointer(a[0], a[1], a[2], (const void*)GPTR(a[3])));
-    GL_FWD(glViewport, gl1::glViewport(a[0], a[1], a[2], a[3]));
+    L.registerApi("libGLES_CM.dll", "glViewport", [this](uint32_t* a, int n) -> uint32_t {
+        gl1::ensureCurrent();
+        static int c = 0; if (++c <= 5) LOGI("GL: glViewport(%d,%d,%d,%d)", a[0], a[1], a[2], a[3]);
+        if (gl1::glViewport) gl1::glViewport(a[0], a[1], a[2], a[3]);
+        return 0;
+    });
     GL_FWD(glPointSize, gl1::glPointSize(u2f(a[0])));
 
     L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [this](uint32_t* a, int n) -> uint32_t {
         gl1::ensureCurrent();
         static int sc = 0; if (++sc <= 5) LOGI("GL: eglSwapBuffers #%d (draws=%d)", sc, gl1::draw_count.load());
+        gl1::logErrors("eglSwapBuffers");
         gl1::readback();
         gl1::draw_count.store(0);
         return 1;
+    });
+
+    // The guest sees one display/config/surface/context, each with handle 1, all backed by our pbuffer
+#define EGL_CONST(name, value) \
+    L.registerApi("libGLES_CM.dll", #name, [](uint32_t*, int) -> uint32_t { \
+        LOGI("EGL: " #name); return value; \
+    })
+    EGL_CONST(eglGetDisplay, 1);
+    EGL_CONST(eglCreateContext, 1);
+    EGL_CONST(eglCreateWindowSurface, 1);
+    EGL_CONST(eglMakeCurrent, 1);
+#undef EGL_CONST
+    L.registerApi("libGLES_CM.dll", "eglGetError", [](uint32_t*, int) -> uint32_t { return EGL_SUCCESS; });
+    L.registerApi("libGLES_CM.dll", "eglInitialize", [this](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglInitialize");
+        if (a[1]) GU32(a[1]) = 1;
+        if (a[2]) GU32(a[2]) = 1;
+        return 1;
+    });
+    auto one_config = [this](uint32_t configs, uint32_t size, uint32_t num) -> uint32_t {
+        if (configs && size) GU32(configs) = 1;
+        if (num) GU32(num) = 1;
+        return 1;
+    };
+    L.registerApi("libGLES_CM.dll", "eglGetConfigs", [one_config](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglGetConfigs");
+        return one_config(a[1], a[2], a[3]);
+    });
+    L.registerApi("libGLES_CM.dll", "eglChooseConfig", [one_config](uint32_t* a, int n) -> uint32_t {
+        LOGI("EGL: eglChooseConfig");
+        return one_config(a[2], a[3], a[4]);
     });
 
 #undef GL_FWD
@@ -3106,6 +3208,5 @@ void WinCEApi::runPendingThreads() {
         LOGI("Running queued thread: start=0x%08X param=0x%08X handle=0x%X sp=0x%08X",
              t.startAddr, t.param, t.handle, thread_sp);
         emu_.requestGuestCall(t.startAddr, t.param, 0, 0, 0, thread_sp);
-        LOGI("Queued thread finished: handle=0x%X", t.handle);
     }
 }

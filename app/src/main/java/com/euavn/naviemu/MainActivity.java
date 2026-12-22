@@ -107,6 +107,7 @@ public class MainActivity extends Activity implements LocationListener {
         for (String dir : dirs) {
             if (dir == null) continue;
             File out = new File(dir, fileName);
+            out.delete(); // logcat -f appends
             try {
                 Process p = Runtime.getRuntime().exec(new String[]{
                     "logcat", "-d", "-v", "time", "-f", out.getAbsolutePath()});
@@ -317,7 +318,9 @@ public class MainActivity extends Activity implements LocationListener {
         }
 
         @Override
-        public void onSurfaceChanged(GL10 gl, int width, int height) {}
+        public void onSurfaceChanged(GL10 gl, int width, int height) {
+            NaviEngine.nativeGLResize(width, height);
+        }
 
         @Override
         public void onDrawFrame(GL10 gl) {

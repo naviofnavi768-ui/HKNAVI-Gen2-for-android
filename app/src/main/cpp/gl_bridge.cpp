@@ -19,7 +19,7 @@ static const char* FRAGMENT_SHADER =
     "varying vec2 vTexCoord;\n"
     "uniform sampler2D uTexture;\n"
     "void main() {\n"
-    "  gl_FragColor = texture2D(uTexture, vTexCoord);\n"
+    "  gl_FragColor = vec4(texture2D(uTexture, vTexCoord).rgb, 1.0);\n"
     "}\n";
 
 GLBridge::GLBridge() {}
@@ -81,7 +81,7 @@ void GLBridge::initShaders() {
 }
 
 void GLBridge::beginFrame() {
-    glViewport(0, 0, width_, height_);
+    glViewport(0, 0, surface_w_, surface_h_);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
 }
@@ -93,8 +93,12 @@ void GLBridge::endFrame() {
 
 void GLBridge::renderFramebuffer(uint8_t* pixels, int w, int h) {
     glBindTexture(GL_TEXTURE_2D, framebuffer_tex_);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h,
-                    GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (pixels) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h,
+                        GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        has_frame_ = true;
+    }
+    if (!has_frame_) return;
 
     glUseProgram(program_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);

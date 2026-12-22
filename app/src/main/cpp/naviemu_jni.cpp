@@ -27,6 +27,8 @@ static bool g_running = false;
 
 static char g_status[512] = "";
 static bool g_crashed = false;
+static bool g_gl_needs_init = false; // GL thread only
+static int g_surface_w = 800, g_surface_h = 480; // GL thread only
 
 static constexpr uint32_t STACK_BASE = 0x60000000;
 static constexpr uint32_t STACK_SIZE = 1024 * 1024; // 1MB
@@ -41,6 +43,7 @@ static void emuThread(std::string exe_path) {
     g_emu->allocateMemory(STACK_BASE, STACK_SIZE);
     g_emu->allocateMemory(HEAP_BASE, HEAP_SIZE);
     g_emu->initHeap(HEAP_BASE, HEAP_SIZE);
+    g_emu->guestAlloc(0x200); // reserved for the command line and entry stub below
 
     if (!g_loader->load(exe_path, "main.exe")) {
         LOGE("Failed to load PE: %s", exe_path.c_str());
@@ -207,20 +210,29 @@ Java_com_euavn_naviemu_NaviEngine_nativeButtonEvent(JNIEnv* env, jobject thiz,
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeGLInit(JNIEnv* env, jobject thiz,
     jint width, jint height) {
-    if (g_gl) {
-        g_gl->init(width, height);
-    }
+    // The surface can be created before nativeInit(), so defer to the first render
+    g_gl_needs_init = true;
+}
+
+JNIEXPORT void JNICALL
+Java_com_euavn_naviemu_NaviEngine_nativeGLResize(JNIEnv* env, jobject thiz,
+    jint width, jint height) {
+    g_surface_w = width;
+    g_surface_h = height;
 }
 
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeGLRender(JNIEnv* env, jobject thiz) {
     if (g_gl && g_api) {
+        if (g_gl_needs_init) {
+            g_gl->init(800, 480);
+            g_gl_needs_init = false;
+        }
+        g_gl->setSurfaceSize(g_surface_w, g_surface_h);
         g_gl->beginFrame();
         int fw = 0, fh = 0;
         auto* buf = g_api->getGLFrame(&fw, &fh);
-        if (buf) {
-            g_gl->renderFramebuffer(buf, fw, fh);
-        }
+        g_gl->renderFramebuffer(buf, fw, fh);
         g_gl->endFrame();
     }
 }

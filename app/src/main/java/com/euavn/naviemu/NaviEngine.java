@@ -26,6 +26,7 @@ public class NaviEngine {
     public static native void nativeTouchEvent(int action, float x, float y);
     public static native void nativeButtonEvent(int buttonId);
     public static native void nativeGLInit(int width, int height);
+    public static native void nativeGLResize(int width, int height);
     public static native void nativeGLRender();
     public static native String nativeGetStatus();
     public static native boolean nativeHasCrashed();

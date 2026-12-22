@@ -9,6 +9,8 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "NaviEmu", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "NaviEmu", __VA_ARGS__)
 
+static constexpr uint32_t kReturnSvc = 0xFFFFFE;
+
 class DynarmicEmu::Callbacks : public Dynarmic::A32::UserCallbacks {
 public:
     DynarmicEmu* emu;
@@ -55,15 +57,19 @@ public:
     }
 
     void CallSVC(std::uint32_t swi) override {
+        if (swi == kReturnSvc) {
+            emu->guest_returned_ = true;
+            emu->jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
+            return;
+        }
         auto it = emu->svc_handlers_.find(swi);
         if (it != emu->svc_handlers_.end()) {
             auto& regs = emu->jit_->Regs();
             uint32_t sp = regs[13];
-            uint32_t args[8] = {regs[0], regs[1], regs[2], regs[3],
-                                emu->read32(sp), emu->read32(sp + 4),
-                                emu->read32(sp + 8), emu->read32(sp + 12)};
+            uint32_t args[16] = {regs[0], regs[1], regs[2], regs[3]};
+            for (int i = 4; i < 16; i++) args[i] = emu->read32(sp + (i - 4) * 4);
             emu->in_svc_ = true;
-            uint32_t ret = it->second.handler(args, 8);
+            uint32_t ret = it->second.handler(args, 16);
             emu->in_svc_ = false;
             regs[0] = ret;
         } else {
@@ -85,7 +91,8 @@ private:
     std::uint64_t ticks_left_ = 50000;
 };
 
-DynarmicEmu::DynarmicEmu() : callbacks_(std::make_unique<Callbacks>()) {
+DynarmicEmu::DynarmicEmu() : callbacks_(std::make_unique<Callbacks>()),
+      page_table_(std::make_unique<std::array<uint8_t*, 1 << 20>>()) {
     callbacks_->emu = this;
 }
 
@@ -95,6 +102,9 @@ DynarmicEmu::~DynarmicEmu() {
 
 bool DynarmicEmu::allocateMemory(uint32_t base, uint32_t size) {
     regions_.push_back({base, size, std::vector<uint8_t>(size, 0)});
+    auto& mem = regions_.back().data;
+    for (uint32_t off = 0; off + 0x1000 <= size; off += 0x1000)
+        (*page_table_)[(base + off) >> 12] = mem.data() + off;
     LOGI("Memory region: %08x - %08x (%u KB)", base, base + size, size / 1024);
     return true;
 }
@@ -141,12 +151,16 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
     Dynarmic::A32::UserConfig config;
     config.callbacks = callbacks_.get();
     config.arch_version = Dynarmic::A32::ArchVersion::v7;
+    config.page_table = page_table_.get();
+
+    return_stub_ = guestAlloc(16);
+    write32(return_stub_, 0xEF000000 | kReturnSvc);
 
     jit_ = std::make_unique<Dynarmic::A32::Jit>(config);
 
     auto& regs = jit_->Regs();
     regs[13] = stack_ptr; // SP
-    regs[14] = 0xDEADDEAD; // LR - magic return address
+    regs[14] = return_stub_;
     regs[15] = entry_point;
 
     // Set Thumb mode if entry has bit 0 set
@@ -162,21 +176,14 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
 
     running_ = true;
     while (running_) {
-        // Process pending guest calls
-        while (!pending_calls_.empty() && running_) {
-            auto call = pending_calls_.front();
-            pending_calls_.erase(pending_calls_.begin());
-            executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                             call.args[2], call.args[3], call.stack_ptr);
-        }
-
-        // Run suspended threads (cooperative time-slicing)
+        runPendingCalls();
         runSuspendedThreads();
 
         callbacks_->resetTicks();
-        auto halt = jit_->Run();
+        guest_returned_ = false;
+        jit_->Run();
 
-        if (regs[15] == 0xDEADDEAD || regs[15] == 0xDEADDEAE) {
+        if (guest_returned_) {
             LOGI("Dynarmic: WinMain returned (R0=%08x)", regs[0]);
             break;
         }
@@ -210,127 +217,124 @@ void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
     }
 }
 
+DynarmicEmu::GuestThread DynarmicEmu::saveContext() const {
+    GuestThread t;
+    memcpy(t.regs, jit_->Regs().data(), sizeof(t.regs));
+    memcpy(t.ext_regs, jit_->ExtRegs().data(), sizeof(t.ext_regs));
+    t.cpsr = jit_->Cpsr();
+    t.fpscr = jit_->Fpscr();
+    return t;
+}
+
+void DynarmicEmu::loadContext(const GuestThread& t) {
+    memcpy(jit_->Regs().data(), t.regs, sizeof(t.regs));
+    memcpy(jit_->ExtRegs().data(), t.ext_regs, sizeof(t.ext_regs));
+    jit_->SetCpsr(t.cpsr);
+    jit_->SetFpscr(t.fpscr);
+}
+
+void DynarmicEmu::runPendingCalls() {
+    while (!pending_calls_.empty() && running_) {
+        auto call = pending_calls_.front();
+        pending_calls_.erase(pending_calls_.begin());
+        executeGuestCall(call.func_addr, call.args[0], call.args[1],
+                         call.args[2], call.args[3], call.stack_ptr);
+    }
+}
+
 void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
                                     uint32_t a2, uint32_t a3, uint32_t stack_ptr) {
     if (!jit_ || !running_) return;
 
-    static int depth = 0;
-    depth++;
-    LOGI("executeGuestCall[%d]: func=0x%08X a0=0x%X a1=0x%X sp=0x%X", depth, func_addr, a0, a1, stack_ptr);
+    // Callbacks share the caller's stack, so unlike threads they must run to completion
+    const bool is_thread = stack_ptr != 0;
+    LOGI("executeGuestCall: %s func=0x%08X a0=0x%X a1=0x%X sp=0x%X",
+         is_thread ? "thread" : "callback", func_addr, a0, a1, stack_ptr);
 
-    auto saved_regs = jit_->Regs();
-    auto saved_cpsr = jit_->Cpsr();
+    const GuestThread caller = saveContext();
 
     auto& cregs = jit_->Regs();
     cregs[0] = a0;
     cregs[1] = a1;
     cregs[2] = a2;
     cregs[3] = a3;
-    cregs[14] = 0xDEADDEAD;
-    if (stack_ptr) cregs[13] = stack_ptr;
-    if (func_addr & 1) {
-        cregs[15] = func_addr & ~1u;
-        uint32_t c = jit_->Cpsr(); c |= (1 << 5); jit_->SetCpsr(c);
-    } else {
-        cregs[15] = func_addr;
-        uint32_t c = jit_->Cpsr(); c &= ~(1 << 5); jit_->SetCpsr(c);
-    }
+    cregs[14] = return_stub_;
+    if (is_thread) cregs[13] = stack_ptr;
+    cregs[15] = func_addr & ~1u;
+    uint32_t cpsr = jit_->Cpsr() & ~(1u << 5);
+    if (func_addr & 1) cpsr |= 1u << 5;
+    jit_->SetCpsr(cpsr);
 
-    int iters = 0;
     yield_requested_ = false;
-    while (running_) {
-        while (!pending_calls_.empty() && running_) {
-            auto call = pending_calls_.front();
-            pending_calls_.erase(pending_calls_.begin());
-            executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                             call.args[2], call.args[3], call.stack_ptr);
-        }
-
-        if (yield_requested_) {
-            // Thread yielded (Sleep/WaitForSingleObject) — suspend it
-            GuestThread gt;
-            memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
-            gt.cpsr = jit_->Cpsr();
-            gt.alive = true;
-            suspended_threads_.push_back(gt);
-            LOGI("executeGuestCall[%d]: thread suspended (yield), func=0x%08X iters=%d", depth, func_addr, iters);
-            yield_requested_ = false;
-            break;
-        }
-
+    for (int iters = 1; running_; iters++) {
         callbacks_->resetTicks();
+        guest_returned_ = false;
         jit_->Run();
-        iters++;
-        uint32_t pc = jit_->Regs()[15];
-        if (pc == 0xDEADDEAD || pc == 0xDEADDEAE) {
-            LOGI("executeGuestCall[%d]: done after %d iters, func=0x%08X", depth, iters, func_addr);
+        if (guest_returned_) {
+            guest_returned_ = false;
+            LOGI("executeGuestCall: func=0x%08X returned 0x%X", func_addr, jit_->Regs()[0]);
             break;
         }
-        // Max 100 iterations per time slice for thread calls (not main)
-        if (depth > 0 && iters >= 100) {
-            GuestThread gt;
-            memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
-            gt.cpsr = jit_->Cpsr();
-            gt.alive = true;
-            suspended_threads_.push_back(gt);
-            LOGI("executeGuestCall[%d]: thread preempted after %d iters, func=0x%08X", depth, iters, func_addr);
-            break;
-        }
-    }
-    depth--;
 
-    jit_->Regs() = saved_regs;
-    jit_->SetCpsr(saved_cpsr);
+        const bool yielded = yield_requested_;
+        yield_requested_ = false;
+        runPendingCalls();
+
+        if (is_thread && (yielded || iters >= 100)) {
+            suspended_threads_.push_back(saveContext());
+            LOGI("executeGuestCall: thread func=0x%08X suspended after %d iters", func_addr, iters);
+            break;
+        }
+        if (!is_thread && yielded) runSuspendedThreads();
+    }
+
+    loadContext(caller);
 }
 
 void DynarmicEmu::runSuspendedThreads() {
     if (suspended_threads_.empty()) return;
 
-    auto saved_regs = jit_->Regs();
-    auto saved_cpsr = jit_->Cpsr();
+    const GuestThread caller = saveContext();
+    suspended_depth_++;
 
-    for (size_t i = 0; i < suspended_threads_.size(); ) {
-        auto& gt = suspended_threads_[i];
-        if (!gt.alive) { suspended_threads_.erase(suspended_threads_.begin() + i); continue; }
+    // Index every access: nested guest calls may append and reallocate the vector
+    const size_t count = suspended_threads_.size();
+    for (size_t i = 0; i < count && running_; i++) {
+        if (!suspended_threads_[i].alive || suspended_threads_[i].running) continue;
+        suspended_threads_[i].running = true;
+        loadContext(suspended_threads_[i]);
 
-        memcpy(jit_->Regs().data(), gt.regs, sizeof(gt.regs));
-        jit_->SetCpsr(gt.cpsr);
-
+        bool alive = true;
         yield_requested_ = false;
-        int iters = 0;
-        while (running_ && iters < 200) {
-            while (!pending_calls_.empty() && running_) {
-                auto call = pending_calls_.front();
-                pending_calls_.erase(pending_calls_.begin());
-                executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                                 call.args[2], call.args[3], call.stack_ptr);
-            }
-            if (yield_requested_) { yield_requested_ = false; break; }
+        for (int iters = 0; running_ && iters < 200; iters++) {
             callbacks_->resetTicks();
+            guest_returned_ = false;
             jit_->Run();
-            iters++;
-            uint32_t pc = jit_->Regs()[15];
-            if (pc == 0xDEADDEAD || pc == 0xDEADDEAE) {
-                gt.alive = false;
+            if (guest_returned_) {
+                guest_returned_ = false;
+                alive = false;
+                LOGI("Thread %zu finished", i);
                 break;
             }
+            const bool yielded = yield_requested_;
+            yield_requested_ = false;
+            runPendingCalls();
+            if (yielded) break;
         }
 
-        if (gt.alive) {
-            memcpy(gt.regs, jit_->Regs().data(), sizeof(gt.regs));
-            gt.cpsr = jit_->Cpsr();
-        }
-        i++;
+        suspended_threads_[i] = saveContext();
+        suspended_threads_[i].alive = alive;
     }
 
-    // Remove dead threads
-    suspended_threads_.erase(
-        std::remove_if(suspended_threads_.begin(), suspended_threads_.end(),
-                        [](const GuestThread& t) { return !t.alive; }),
-        suspended_threads_.end());
+    // Outer invocations hold indices into the vector, so only the outermost may compact it
+    if (--suspended_depth_ == 0) {
+        suspended_threads_.erase(
+            std::remove_if(suspended_threads_.begin(), suspended_threads_.end(),
+                           [](const GuestThread& t) { return !t.alive; }),
+            suspended_threads_.end());
+    }
 
-    jit_->Regs() = saved_regs;
-    jit_->SetCpsr(saved_cpsr);
+    loadContext(caller);
 }
 
 void DynarmicEmu::initHeap(uint32_t base, uint32_t size) {
