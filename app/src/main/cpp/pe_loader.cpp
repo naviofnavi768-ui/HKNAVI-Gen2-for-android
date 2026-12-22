@@ -15,6 +15,7 @@
 
 PELoader::PELoader(DynarmicEmu& emu) : emu_(emu) {
     emu_.allocateMemory(THUNK_BASE, THUNK_REGION_SIZE);
+    emu_.addCodeRange(THUNK_BASE, THUNK_REGION_SIZE);
     LOGI("Thunk region allocated at %08x (%u KB)", THUNK_BASE, THUNK_REGION_SIZE / 1024);
 }
 
@@ -151,6 +152,8 @@ bool PELoader::parseAndLoad(const uint8_t* file_data, size_t file_size, LoadedMo
             emu_.loadInto(mod.base_va + sec.VirtualAddress,
                          file_data + sec.PointerToRawData, copy_size);
         }
+        if (sec.Characteristics & 0x20000000) // IMAGE_SCN_MEM_EXECUTE
+            emu_.addCodeRange(mod.base_va + sec.VirtualAddress, sec.VirtualSize);
         LOGI("  Section %.8s: VA=0x%08X VSize=0x%X RawSize=0x%X",
              sec.Name, sec.VirtualAddress, sec.VirtualSize, sec.SizeOfRawData);
     }
@@ -280,9 +283,24 @@ void PELoader::registerApi(const std::string& dll, const std::string& func, ApiF
     api_handlers_[dll_lower][func] = handler;
 }
 
+void PELoader::registerNative(const std::string& dll, const std::string& func,
+                              const std::vector<uint32_t>& code) {
+    std::string key = dll;
+    std::transform(key.begin(), key.end(), key.begin(), ::tolower);
+    const uint32_t addr = THUNK_BASE + thunk_offset_;
+    for (uint32_t word : code) {
+        emu_.write32(THUNK_BASE + thunk_offset_, word);
+        thunk_offset_ += 4;
+    }
+    api_thunks_[key + "!" + func] = addr;
+}
+
 uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& func) {
     std::string dll_lower = dll;
     std::transform(dll_lower.begin(), dll_lower.end(), dll_lower.begin(), ::tolower);
+
+    auto native = api_thunks_.find(dll_lower + "!" + func);
+    if (native != api_thunks_.end()) return native->second;
 
     auto it = api_handlers_.find(dll_lower);
     if (it != api_handlers_.end()) {

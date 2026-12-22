@@ -112,6 +112,7 @@ static void emuThread(std::string exe_path) {
         entry,
     };
     g_emu->loadInto(stub_addr, (const uint8_t*)stub, sizeof(stub));
+    g_emu->addCodeRange(stub_addr, 28);
 
     // Register SVC 0xFFFFFF as exit handler
     g_emu->registerSvc(0xFFFFFF, [](uint32_t*, int) -> uint32_t {

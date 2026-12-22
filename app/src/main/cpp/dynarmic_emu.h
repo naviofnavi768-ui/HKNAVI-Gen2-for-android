@@ -5,6 +5,9 @@
 #include <unordered_map>
 #include <functional>
 #include <memory>
+#include <chrono>
+#include <map>
+#include <set>
 #include <mutex>
 
 namespace Dynarmic::A32 { class Jit; }
@@ -31,16 +34,24 @@ public:
     // Queue a guest function call (safe to call from SVC handlers - non-reentrant)
     // stack_ptr=0 means reuse current SP; nonzero sets R13 for the call
     void requestGuestCall(uint32_t func_addr, uint32_t a0 = 0, uint32_t a1 = 0,
-                          uint32_t a2 = 0, uint32_t a3 = 0, uint32_t stack_ptr = 0);
+                          uint32_t a2 = 0, uint32_t a3 = 0, uint32_t stack_ptr = 0,
+                          uint32_t tid = 0);
 
     // Execute a guest function synchronously (processes nested pending calls)
     void executeGuestCall(uint32_t func_addr, uint32_t a0 = 0, uint32_t a1 = 0,
-                          uint32_t a2 = 0, uint32_t a3 = 0, uint32_t stack_ptr = 0);
+                          uint32_t a2 = 0, uint32_t a3 = 0, uint32_t stack_ptr = 0,
+                          uint32_t tid = 0);
 
-    // Guest heap allocator (bump allocator in a dedicated heap region)
+    // Guest heap allocator. Memory is always returned zeroed.
     void initHeap(uint32_t base, uint32_t size);
-    uint32_t guestAlloc(uint32_t size);
-    void guestFree(uint32_t addr); // no-op for now
+    uint32_t guestAlloc(uint32_t size, uint32_t align = 16);
+    void guestFree(uint32_t addr);
+    uint32_t guestRealloc(uint32_t addr, uint32_t size);
+    uint32_t guestSize(uint32_t addr) const; // requested size, 0 if not a live block
+
+    // Only these ranges may be executed; jumps elsewhere are reported as faults
+    void addCodeRange(uint32_t base, uint32_t size) { code_ranges_.push_back({base, size}); }
+    bool isCode(uint32_t addr) const;
 
     // Convert host pointer back to guest address (for pointers into emu memory)
     uint32_t hostToGuest(const void* host_ptr) const;
@@ -61,12 +72,20 @@ private:
     std::unique_ptr<Callbacks> callbacks_;
     bool running_ = false;
 
-    uint32_t heap_base_ = 0, heap_size_ = 0, heap_offset_ = 0;
+    uint32_t heap_base_ = 0, heap_size_ = 0;
+    struct HeapBlock { uint32_t block_size, requested; };
+    std::unordered_map<uint32_t, HeapBlock> heap_used_;
+    std::map<uint32_t, uint32_t> heap_free_;                  // address -> size
+    std::set<std::pair<uint32_t, uint32_t>> heap_free_sizes_; // (size, address)
+    void heapInsertFree(uint32_t addr, uint32_t size);
+    void heapRemoveFree(uint32_t addr, uint32_t size);
+    std::vector<std::pair<uint32_t, uint32_t>> code_ranges_;
 
     struct PendingGuestCall {
         uint32_t func_addr;
         uint32_t args[4];
         uint32_t stack_ptr;
+        uint32_t tid;
     };
     std::vector<PendingGuestCall> pending_calls_;
     bool in_svc_ = false;
@@ -79,6 +98,10 @@ private:
         uint32_t fpscr;
         bool alive = true;
         bool running = false;
+        uint32_t tid = kMainThread;
+        bool callback = false;
+        bool waiting = false;
+        std::chrono::steady_clock::time_point wait_deadline;
     };
     std::vector<GuestThread> suspended_threads_;
     bool yield_requested_ = false;
@@ -93,7 +116,33 @@ private:
     GuestThread saveContext() const;
     void loadContext(const GuestThread& t);
     void runPendingCalls();
+
+    // Scheduling state of whichever context is loaded in the JIT
+    uint32_t cur_tid_ = kMainThread;
+    bool cur_callback_ = false;
+    bool cur_waiting_ = false;
+    std::chrono::steady_clock::time_point cur_deadline_;
+    bool retry_svc_ = false;
+    size_t idle_retries_ = 0;
+    std::function<void(uint32_t tid)> thread_exit_handler_;
+
+    enum class Slice { Preempted, Yielded, Returned };
+    Slice runSlice();
+    void handleBadJump(uint32_t pc);
 public:
+    static constexpr uint32_t kMainThread = 1;
+    static constexpr uint32_t kInfinite = 0xFFFFFFFF;
+
     void requestYield();
+    uint32_t currentThread() const { return cur_tid_; }
+    void setThreadExitHandler(std::function<void(uint32_t tid)> h) { thread_exit_handler_ = std::move(h); }
+    void terminateThread(uint32_t tid);
+
+    // For blocking APIs, called from an SVC handler whose condition is not met yet.
+    // true: the handler's return value is ignored and the call is re-issued later.
+    // false: the timeout expired. Infinite waits also expire on the main thread and in
+    // callbacks, because an object only a stubbed API would signal must not hang the UI.
+    bool waitBlock(uint32_t timeout_ms);
+    void waitDone() { cur_waiting_ = false; }
     void runSuspendedThreads();
 };

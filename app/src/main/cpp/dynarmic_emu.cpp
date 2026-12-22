@@ -2,6 +2,8 @@
 #include <android/log.h>
 #include <cstring>
 #include <algorithm>
+#include <optional>
+#include <unistd.h>
 
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/interface/A32/config.h"
@@ -10,10 +12,18 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "NaviEmu", __VA_ARGS__)
 
 static constexpr uint32_t kReturnSvc = 0xFFFFFE;
+static constexpr int kSlicesPerTurn = 10;
 
 class DynarmicEmu::Callbacks : public Dynarmic::A32::UserCallbacks {
 public:
     DynarmicEmu* emu;
+
+    // Without this, a jump to unmapped memory reads as an endless run of ANDEQ that
+    // Dynarmic keeps translating into one block until it overflows the host stack
+    std::optional<std::uint32_t> MemoryReadCode(Dynarmic::A32::VAddr vaddr) override {
+        if (!emu->isCode(vaddr)) return std::nullopt;
+        return MemoryRead32(vaddr);
+    }
 
     std::uint8_t MemoryRead8(Dynarmic::A32::VAddr vaddr) override {
         auto* p = emu->getMemPtr(vaddr);
@@ -71,6 +81,12 @@ public:
             emu->in_svc_ = true;
             uint32_t ret = it->second.handler(args, 16);
             emu->in_svc_ = false;
+            if (emu->retry_svc_) {
+                emu->retry_svc_ = false;
+                regs[15] -= 4; // thunks are ARM code, so this re-issues the SVC
+                return;
+            }
+            emu->idle_retries_ = 0;
             regs[0] = ret;
         } else {
             LOGW("Unhandled SVC #%u at PC=%08x", swi, emu->jit_->Regs()[15]);
@@ -78,7 +94,12 @@ public:
     }
 
     void ExceptionRaised(Dynarmic::A32::VAddr pc, Dynarmic::A32::Exception ex) override {
-        LOGW("Exception %d at %08x", (int)ex, pc);
+        if (ex == Dynarmic::A32::Exception::NoExecuteFault) {
+            emu->handleBadJump(pc);
+            return;
+        }
+        static int logged = 0;
+        if (++logged <= 50) LOGW("Exception %d at %08x", (int)ex, pc);
     }
 
     void AddTicks(std::uint64_t ticks) override {
@@ -155,6 +176,7 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
 
     return_stub_ = guestAlloc(16);
     write32(return_stub_, 0xEF000000 | kReturnSvc);
+    addCodeRange(return_stub_, 4);
 
     jit_ = std::make_unique<Dynarmic::A32::Jit>(config);
 
@@ -179,16 +201,74 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
         runPendingCalls();
         runSuspendedThreads();
 
-        callbacks_->resetTicks();
-        guest_returned_ = false;
-        jit_->Run();
-
-        if (guest_returned_) {
+        Slice r = Slice::Preempted;
+        for (int i = 0; i < kSlicesPerTurn && r == Slice::Preempted && running_; i++) {
+            r = runSlice();
+            if (r != Slice::Returned) runPendingCalls();
+        }
+        if (r == Slice::Returned) {
             LOGI("Dynarmic: WinMain returned (R0=%08x)", regs[0]);
             break;
         }
     }
     LOGI("Dynarmic: execution stopped");
+}
+
+DynarmicEmu::Slice DynarmicEmu::runSlice() {
+    callbacks_->resetTicks();
+    guest_returned_ = false;
+    yield_requested_ = false;
+    jit_->Run();
+    if (guest_returned_) {
+        guest_returned_ = false;
+        return Slice::Returned;
+    }
+    const bool yielded = yield_requested_;
+    yield_requested_ = false;
+    if (!yielded) idle_retries_ = 0;
+    return yielded ? Slice::Yielded : Slice::Preempted;
+}
+
+bool DynarmicEmu::isCode(uint32_t addr) const {
+    for (auto& [base, size] : code_ranges_)
+        if (addr - base < size) return true;
+    return false;
+}
+
+void DynarmicEmu::handleBadJump(uint32_t pc) {
+    auto& regs = jit_->Regs();
+    const uint32_t lr = regs[14];
+    static int logged = 0;
+    if (++logged <= 40) {
+        LOGW("BAD JUMP to %08x tid=0x%X lr=%08x sp=%08x r0-r3=%08x %08x %08x %08x r4-r7=%08x %08x %08x %08x r12=%08x",
+             pc, cur_tid_, lr, regs[13], regs[0], regs[1], regs[2], regs[3],
+             regs[4], regs[5], regs[6], regs[7], regs[12]);
+        // Likely return addresses on the stack give an approximate backtrace
+        char trace[256] = "";
+        size_t len = 0;
+        for (uint32_t off = 0, found = 0; off < 0x400 && found < 12 && len < sizeof(trace) - 12; off += 4) {
+            uint32_t v = read32(regs[13] + off);
+            if (!(v & 3) && isCode(v) && isCode(v - 4) && (read32(v - 4) & 0x0F000000) == 0x0B000000) {
+                len += snprintf(trace + len, sizeof(trace) - len, " %08x", v);
+                found++;
+            }
+        }
+        LOGW("BAD JUMP stack:%s", trace);
+    }
+    if (isCode(lr & ~1u) && (lr & ~1u) != pc) {
+        // Treat a call through a bad pointer as a function that returned 0
+        regs[0] = 0;
+        regs[15] = lr & ~1u;
+        uint32_t cpsr = jit_->Cpsr() & ~(1u << 5);
+        if (lr & 1) cpsr |= 1u << 5;
+        jit_->SetCpsr(cpsr);
+        requestYield();
+        jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
+    } else {
+        LOGW("BAD JUMP has no return address, ending tid=0x%X", cur_tid_);
+        guest_returned_ = true;
+        jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
+    }
 }
 
 uint16_t DynarmicEmu::read16(uint32_t vaddr) const {
@@ -210,11 +290,30 @@ void DynarmicEmu::requestYield() {
 }
 
 void DynarmicEmu::requestGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
-                                    uint32_t a2, uint32_t a3, uint32_t stack_ptr) {
-    pending_calls_.push_back({func_addr, {a0, a1, a2, a3}, stack_ptr});
+                                    uint32_t a2, uint32_t a3, uint32_t stack_ptr, uint32_t tid) {
+    pending_calls_.push_back({func_addr, {a0, a1, a2, a3}, stack_ptr, tid});
     if (in_svc_ && jit_) {
         jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
     }
+}
+
+bool DynarmicEmu::waitBlock(uint32_t timeout_ms) {
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    const bool may_expire = timeout_ms != kInfinite || cur_tid_ == kMainThread || cur_callback_;
+    if (!cur_waiting_) {
+        cur_waiting_ = true;
+        cur_deadline_ = now + milliseconds(timeout_ms == kInfinite ? 5000 : timeout_ms);
+    }
+    requestYield();
+    if (may_expire && now >= cur_deadline_) {
+        cur_waiting_ = false;
+        return false;
+    }
+    retry_svc_ = true;
+    // Every thread is blocked once this many retries pass without other progress
+    if (++idle_retries_ > suspended_threads_.size() + 1) usleep(500);
+    return true;
 }
 
 DynarmicEmu::GuestThread DynarmicEmu::saveContext() const {
@@ -223,6 +322,10 @@ DynarmicEmu::GuestThread DynarmicEmu::saveContext() const {
     memcpy(t.ext_regs, jit_->ExtRegs().data(), sizeof(t.ext_regs));
     t.cpsr = jit_->Cpsr();
     t.fpscr = jit_->Fpscr();
+    t.tid = cur_tid_;
+    t.callback = cur_callback_;
+    t.waiting = cur_waiting_;
+    t.wait_deadline = cur_deadline_;
     return t;
 }
 
@@ -231,25 +334,34 @@ void DynarmicEmu::loadContext(const GuestThread& t) {
     memcpy(jit_->ExtRegs().data(), t.ext_regs, sizeof(t.ext_regs));
     jit_->SetCpsr(t.cpsr);
     jit_->SetFpscr(t.fpscr);
+    cur_tid_ = t.tid;
+    cur_callback_ = t.callback;
+    cur_waiting_ = t.waiting;
+    cur_deadline_ = t.wait_deadline;
 }
 
 void DynarmicEmu::runPendingCalls() {
-    while (!pending_calls_.empty() && running_) {
-        auto call = pending_calls_.front();
-        pending_calls_.erase(pending_calls_.begin());
+    if (pending_calls_.empty()) return;
+    // Take the queue, so that calls queued by a callee run before it continues
+    std::vector<PendingGuestCall> calls;
+    calls.swap(pending_calls_);
+    for (auto& call : calls) {
+        if (!running_) break;
         executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                         call.args[2], call.args[3], call.stack_ptr);
+                         call.args[2], call.args[3], call.stack_ptr, call.tid);
     }
 }
 
 void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
-                                    uint32_t a2, uint32_t a3, uint32_t stack_ptr) {
+                                    uint32_t a2, uint32_t a3, uint32_t stack_ptr, uint32_t tid) {
     if (!jit_ || !running_) return;
 
     // Callbacks share the caller's stack, so unlike threads they must run to completion
     const bool is_thread = stack_ptr != 0;
-    LOGI("executeGuestCall: %s func=0x%08X a0=0x%X a1=0x%X sp=0x%X",
-         is_thread ? "thread" : "callback", func_addr, a0, a1, stack_ptr);
+    static int logged_callbacks = 0;
+    if (is_thread || ++logged_callbacks <= 50)
+        LOGI("executeGuestCall: %s func=0x%08X a0=0x%X a1=0x%X sp=0x%X tid=0x%X",
+             is_thread ? "thread" : "callback", func_addr, a0, a1, stack_ptr, tid);
 
     const GuestThread caller = saveContext();
 
@@ -264,28 +376,19 @@ void DynarmicEmu::executeGuestCall(uint32_t func_addr, uint32_t a0, uint32_t a1,
     uint32_t cpsr = jit_->Cpsr() & ~(1u << 5);
     if (func_addr & 1) cpsr |= 1u << 5;
     jit_->SetCpsr(cpsr);
+    if (is_thread) cur_tid_ = tid;
+    cur_callback_ = !is_thread;
+    cur_waiting_ = false;
 
-    yield_requested_ = false;
-    for (int iters = 1; running_; iters++) {
-        callbacks_->resetTicks();
-        guest_returned_ = false;
-        jit_->Run();
-        if (guest_returned_) {
-            guest_returned_ = false;
-            LOGI("executeGuestCall: func=0x%08X returned 0x%X", func_addr, jit_->Regs()[0]);
-            break;
+    if (is_thread) {
+        suspended_threads_.push_back(saveContext());
+    } else {
+        for (int slices = 1; running_; slices++) {
+            const Slice r = runSlice();
+            if (r == Slice::Returned) break;
+            runPendingCalls();
+            if (r == Slice::Yielded || slices % kSlicesPerTurn == 0) runSuspendedThreads();
         }
-
-        const bool yielded = yield_requested_;
-        yield_requested_ = false;
-        runPendingCalls();
-
-        if (is_thread && (yielded || iters >= 100)) {
-            suspended_threads_.push_back(saveContext());
-            LOGI("executeGuestCall: thread func=0x%08X suspended after %d iters", func_addr, iters);
-            break;
-        }
-        if (!is_thread && yielded) runSuspendedThreads();
     }
 
     loadContext(caller);
@@ -304,26 +407,18 @@ void DynarmicEmu::runSuspendedThreads() {
         suspended_threads_[i].running = true;
         loadContext(suspended_threads_[i]);
 
-        bool alive = true;
-        yield_requested_ = false;
-        for (int iters = 0; running_ && iters < 200; iters++) {
-            callbacks_->resetTicks();
-            guest_returned_ = false;
-            jit_->Run();
-            if (guest_returned_) {
-                guest_returned_ = false;
-                alive = false;
-                LOGI("Thread %zu finished", i);
-                break;
-            }
-            const bool yielded = yield_requested_;
-            yield_requested_ = false;
-            runPendingCalls();
-            if (yielded) break;
+        Slice r = Slice::Preempted;
+        for (int n = 0; n < kSlicesPerTurn && r == Slice::Preempted && running_; n++) {
+            r = runSlice();
+            if (r != Slice::Returned) runPendingCalls();
         }
 
         suspended_threads_[i] = saveContext();
-        suspended_threads_[i].alive = alive;
+        if (r == Slice::Returned) {
+            suspended_threads_[i].alive = false;
+            LOGI("Thread tid=0x%X finished", cur_tid_);
+            if (thread_exit_handler_) thread_exit_handler_(cur_tid_);
+        }
     }
 
     // Outer invocations hold indices into the vector, so only the outermost may compact it
@@ -337,25 +432,93 @@ void DynarmicEmu::runSuspendedThreads() {
     loadContext(caller);
 }
 
+void DynarmicEmu::terminateThread(uint32_t tid) {
+    for (auto& t : suspended_threads_) {
+        if (t.tid != tid || t.running || !t.alive) continue;
+        t.alive = false;
+        LOGI("Thread tid=0x%X terminated", tid);
+        if (thread_exit_handler_) thread_exit_handler_(tid);
+    }
+}
+
 void DynarmicEmu::initHeap(uint32_t base, uint32_t size) {
     heap_base_ = base;
     heap_size_ = size;
-    heap_offset_ = 0;
+    heap_used_.clear();
+    heap_free_.clear();
+    heap_free_sizes_.clear();
+    heapInsertFree(base, size);
 }
 
-uint32_t DynarmicEmu::guestAlloc(uint32_t size) {
-    size = (size + 15) & ~15u; // 16-byte align
-    if (heap_offset_ + size > heap_size_) {
-        LOGW("Guest heap exhausted! offset=%u size=%u max=%u", heap_offset_, size, heap_size_);
+void DynarmicEmu::heapInsertFree(uint32_t addr, uint32_t size) {
+    auto next = heap_free_.lower_bound(addr);
+    if (next != heap_free_.end() && addr + size == next->first) {
+        const uint32_t next_addr = next->first, next_size = next->second;
+        heapRemoveFree(next_addr, next_size);
+        size += next_size;
+    }
+    auto prev = heap_free_.lower_bound(addr);
+    if (prev != heap_free_.begin()) {
+        --prev;
+        if (prev->first + prev->second == addr) {
+            const uint32_t prev_addr = prev->first, prev_size = prev->second;
+            heapRemoveFree(prev_addr, prev_size);
+            addr = prev_addr;
+            size += prev_size;
+        }
+    }
+    heap_free_[addr] = size;
+    heap_free_sizes_.insert({size, addr});
+}
+
+void DynarmicEmu::heapRemoveFree(uint32_t addr, uint32_t size) {
+    heap_free_.erase(addr);
+    heap_free_sizes_.erase({size, addr});
+}
+
+uint32_t DynarmicEmu::guestAlloc(uint32_t size, uint32_t align) {
+    const uint64_t rounded = std::max<uint64_t>(((uint64_t)size + 15) & ~15ull, 16);
+    const uint64_t need = rounded + (align - 16);
+    auto it = need > heap_size_ ? heap_free_sizes_.end()
+                                : heap_free_sizes_.lower_bound({(uint32_t)need, 0});
+    if (it == heap_free_sizes_.end()) {
+        LOGW("Guest heap exhausted! size=%u live blocks=%zu free fragments=%zu",
+             size, heap_used_.size(), heap_free_.size());
         return 0;
     }
-    uint32_t addr = heap_base_ + heap_offset_;
-    heap_offset_ += size;
+    const uint32_t free_size = it->first, free_addr = it->second;
+    const uint32_t block = (uint32_t)rounded;
+    const uint32_t addr = (free_addr + align - 1) & ~(align - 1);
+    heapRemoveFree(free_addr, free_size);
+    if (addr > free_addr) heapInsertFree(free_addr, addr - free_addr);
+    const uint32_t tail = free_addr + free_size - (addr + block);
+    if (tail) heapInsertFree(addr + block, tail);
+    heap_used_[addr] = {block, size};
+    memset(getMemPtr(addr), 0, block);
     return addr;
 }
 
-void DynarmicEmu::guestFree(uint32_t) {
-    // bump allocator - no free
+void DynarmicEmu::guestFree(uint32_t addr) {
+    auto it = heap_used_.find(addr);
+    if (it == heap_used_.end()) return;
+    const uint32_t size = it->second.block_size;
+    heap_used_.erase(it);
+    heapInsertFree(addr, size);
+}
+
+uint32_t DynarmicEmu::guestSize(uint32_t addr) const {
+    auto it = heap_used_.find(addr);
+    return it != heap_used_.end() ? it->second.requested : 0;
+}
+
+uint32_t DynarmicEmu::guestRealloc(uint32_t addr, uint32_t size) {
+    if (!addr) return guestAlloc(size);
+    if (!size) { guestFree(addr); return 0; }
+    const uint32_t moved = guestAlloc(size);
+    if (!moved) return 0;
+    memcpy(getMemPtr(moved), getMemPtr(addr), std::min(size, guestSize(addr)));
+    guestFree(addr);
+    return moved;
 }
 
 uint32_t DynarmicEmu::hostToGuest(const void* host_ptr) const {

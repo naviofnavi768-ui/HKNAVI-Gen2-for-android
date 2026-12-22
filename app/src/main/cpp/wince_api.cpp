@@ -3,6 +3,7 @@
 #include "vfs.h"
 #include "gps_bridge.h"
 #include "pvrtc.h"
+#include "guest_native.h"
 #include <dlfcn.h>
 #include <EGL/egl.h>
 #include <android/log.h>
@@ -29,6 +30,8 @@
 #define GU16(addr) (*(uint16_t*)GPTR(addr))
 #define GU8(addr)  (*GPTR(addr))
 
+static constexpr uint32_t kMsgQueueHandle = 0x5000;
+
 // FILE* handle table: guest can't hold host FILE* pointers
 static std::unordered_map<uint32_t, FILE*> g_file_handles;
 static uint32_t g_next_file_handle = 0xF0000001;
@@ -47,7 +50,7 @@ static void closeFileHandle(uint32_t h) {
 }
 
 WinCEApi::WinCEApi(PELoader& loader, VirtualFS& vfs, GpsBridge& gps, DynarmicEmu& emu)
-    : loader_(loader), vfs_(vfs), gps_(gps), emu_(emu), next_handle_(0x1000) {}
+    : loader_(loader), vfs_(vfs), gps_(gps), emu_(emu), next_handle_(0x10000) {}
 
 HANDLE WinCEApi::allocHandle() {
     return next_handle_++;
@@ -60,7 +63,85 @@ std::shared_ptr<WinCEApi::SyncObject> WinCEApi::getSyncObject(uint32_t handle) {
     return nullptr;
 }
 
+uint32_t WinCEApi::createEvent(bool manual_reset, bool signaled) {
+    uint32_t handle = allocHandle();
+    auto obj = std::make_shared<SyncObject>();
+    obj->type = SyncObject::EVENT;
+    obj->manual_reset = manual_reset;
+    obj->signaled = signaled;
+    obj->mutex_owned = false;
+    obj->owner_tid = 0;
+    std::lock_guard<std::mutex> lk(sync_map_mutex_);
+    sync_objects_[handle] = obj;
+    return handle;
+}
+
+void WinCEApi::setSignaled(uint32_t handle) {
+    if (auto obj = getSyncObject(handle)) obj->signaled = true;
+}
+
+// Unknown handles belong to stubbed APIs and count as signaled
+bool WinCEApi::isSignaled(uint32_t handle) {
+    if (handle == kMsgQueueHandle) return false;
+    auto obj = getSyncObject(handle);
+    if (!obj) return true;
+    if (obj->type == SyncObject::MUTEX)
+        return !obj->mutex_owned || obj->owner_tid == emu_.currentThread();
+    return obj->signaled;
+}
+
+void WinCEApi::acquire(uint32_t handle) {
+    auto obj = getSyncObject(handle);
+    if (!obj) return;
+    if (obj->type == SyncObject::MUTEX) {
+        const uint32_t tid = emu_.currentThread();
+        obj->recursion = obj->mutex_owned && obj->owner_tid == tid ? obj->recursion + 1 : 1;
+        obj->mutex_owned = true;
+        obj->owner_tid = tid;
+    } else if (!obj->manual_reset) {
+        obj->signaled = false;
+    }
+}
+
+uint32_t WinCEApi::waitObjects(const uint32_t* handles, uint32_t count, bool all, uint32_t timeout_ms) {
+    runPendingThreads();
+    uint32_t ready = 0, first = 0;
+    for (uint32_t i = count; i-- > 0;)
+        if (isSignaled(handles[i])) { ready++; first = i; }
+    if (all ? ready < count : ready == 0) {
+        if (emu_.waitBlock(timeout_ms)) return 0;
+        if (timeout_ms != DynarmicEmu::kInfinite) return 0x102; // WAIT_TIMEOUT
+        static int logged = 0;
+        if (++logged <= 30) LOGW("Wait on 0x%X never signaled, continuing (tid=0x%X)", handles[0], emu_.currentThread());
+        first = 0;
+    }
+    emu_.waitDone();
+    if (all) for (uint32_t i = 0; i < count; i++) acquire(handles[i]);
+    else acquire(handles[first]);
+    return all ? 0 : first;
+}
+
+uint32_t WinCEApi::tlsBlock() {
+    uint32_t& block = tls_blocks_[emu_.currentThread()];
+    if (!block) block = emu_.guestAlloc(0x200);
+    return block + 0x100; // CE keeps private data below the first slot
+}
+
 void WinCEApi::registerAll() {
+    loader_.registerNative("coredll.dll", "??_L@YAXPAXIHP6AX0@Z1@Z", k_vec_ctor);
+    loader_.registerNative("coredll.dll", "??_M@YAXPAXIHP6AX0@Z@Z", k_vec_dtor);
+    loader_.registerNative("coredll.dll", "qsort", k_guest_qsort);
+    loader_.registerNative("coredll.dll", "setjmp", k_guest_setjmp);
+    loader_.registerNative("coredll.dll", "longjmp", k_guest_longjmp);
+
+    emu_.setThreadExitHandler([this](uint32_t tid) {
+        setSignaled(tid); // a thread's id is also its handle
+        auto st = thread_stacks_.find(tid);
+        if (st != thread_stacks_.end()) { emu_.guestFree(st->second); thread_stacks_.erase(st); }
+        auto tls = tls_blocks_.find(tid);
+        if (tls != tls_blocks_.end()) { emu_.guestFree(tls->second); tls_blocks_.erase(tls); }
+    });
+
     registerKernel();
     registerFile();
     registerGdi();
@@ -105,13 +186,13 @@ void WinCEApi::registerKernel() {
 
     L.registerApi("coredll.dll", "Sleep", [this](uint32_t* a, int n) -> uint32_t {
         runPendingThreads();
-        emu_.requestYield();
-        if (a[0] > 0) usleep(std::min(a[0], (uint32_t)50) * 1000);
+        if (a[0]) emu_.waitBlock(a[0]);
+        else emu_.requestYield();
         return 0;
     });
 
     L.registerApi("coredll.dll", "GetCurrentThreadId", [this](uint32_t* a, int n) -> uint32_t {
-        return 1;
+        return emu_.currentThread();
     });
 
     L.registerApi("coredll.dll", "GetCurrentProcessId", [this](uint32_t* a, int n) -> uint32_t {
@@ -119,28 +200,15 @@ void WinCEApi::registerKernel() {
     });
 
     L.registerApi("coredll.dll", "CreateThread", [this](uint32_t* a, int n) -> uint32_t {
-        uint32_t startAddr = a[2];
-        uint32_t param = a[3];
-        HANDLE h = allocHandle();
+        HANDLE h = createEvent(true, false); // signaled when the thread ends
         if (a[5]) *(uint32_t*)GPTR(a[5]) = h;
-        LOGI("CreateThread: start=0x%08X param=0x%08X handle=0x%X (queued)", startAddr, param, h);
-        pending_threads_.push_back({startAddr, param, h});
+        LOGI("CreateThread: start=0x%08X param=0x%08X stack=0x%X flags=0x%X handle=0x%X", a[2], a[3], a[1], a[4], h);
+        pending_threads_.push_back({a[2], a[3], h, std::max(a[1], 0x40000u)});
         return h;
     });
 
     L.registerApi("coredll.dll", "CreateEventW", [this](uint32_t* a, int n) -> uint32_t {
-        // a[1] = bManualReset, a[2] = bInitialState
-        uint32_t handle = allocHandle();
-        auto obj = std::make_shared<SyncObject>();
-        obj->type = SyncObject::EVENT;
-        obj->manual_reset = (a[1] != 0);
-        obj->signaled = (a[2] != 0);
-        obj->mutex_owned = false;
-        obj->owner_tid = 0;
-        {
-            std::lock_guard<std::mutex> lk(sync_map_mutex_);
-            sync_objects_[handle] = obj;
-        }
+        uint32_t handle = createEvent(a[1] != 0, a[2] != 0);
         LOGI("CreateEventW: handle=0x%X manual=%d initial=%d", handle, a[1], a[2]);
         return handle;
     });
@@ -168,62 +236,19 @@ void WinCEApi::registerKernel() {
     });
 
     L.registerApi("coredll.dll", "WaitForSingleObject", [this](uint32_t* a, int n) -> uint32_t {
-        uint32_t handle = a[0];
-        uint32_t timeout_ms = a[1];
-        runPendingThreads();
-        emu_.requestYield();
-        auto obj = getSyncObject(handle);
-        if (!obj) return 0;
-        if (obj->type == SyncObject::EVENT) {
-            std::unique_lock<std::mutex> lk(obj->mtx);
-            if (obj->signaled) {
-                if (!obj->manual_reset) obj->signaled = false;
-                return 0;
-            }
-            if (!obj->manual_reset) obj->signaled = false;
-            return 0;
-        } else if (obj->type == SyncObject::MUTEX) {
-            std::unique_lock<std::mutex> lk(obj->mtx);
-            uint32_t tid = (uint32_t)pthread_self();
-            obj->mutex_owned = true;
-            obj->owner_tid = tid;
-            return 0;
-        }
-        return 0;
+        return waitObjects(a, 1, false, a[1]);
     });
 
     L.registerApi("coredll.dll", "WaitForMultipleObjects", [this](uint32_t* a, int n) -> uint32_t {
-        // Simplified: wait for first object only
-        uint32_t count = a[0];
-        uint32_t* handles = (uint32_t*)GPTR(a[1]);
-        uint32_t waitAll = a[2];
-        uint32_t timeout_ms = a[3];
-        if (count > 0 && handles) {
-            uint32_t args[2] = {handles[0], timeout_ms};
-            // Just wait on the first handle for now
-            auto obj = getSyncObject(handles[0]);
-            if (obj) {
-                uint32_t wArgs[2] = {handles[0], timeout_ms};
-                // Inline wait logic for first object
-                if (obj->type == SyncObject::EVENT) {
-                    std::unique_lock<std::mutex> lk(obj->mtx);
-                    if (timeout_ms == 0xFFFFFFFF) {
-                        bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(50),
-                            [&]{ return obj->signaled; });
-                        (void)ok;
-                    } else {
-                        bool ok = obj->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
-                            [&]{ return obj->signaled; });
-                        if (!ok) return 0x00000102;
-                    }
-                    if (!obj->manual_reset) obj->signaled = false;
-                }
-            }
-        }
-        return 0;
+        if (!a[0] || !a[1]) return 0xFFFFFFFF; // WAIT_FAILED
+        return waitObjects((const uint32_t*)GPTR(a[1]), a[0], a[2] != 0, a[3]);
     });
 
     L.registerApi("coredll.dll", "CloseHandle", [this](uint32_t* a, int n) -> uint32_t {
+        if (open_files_.erase(a[0])) {
+            ::close((int)(a[0] - 0x3000));
+            return TRUE_VAL;
+        }
         std::lock_guard<std::mutex> lk(sync_map_mutex_);
         sync_objects_.erase(a[0]);
         return TRUE_VAL;
@@ -236,7 +261,8 @@ void WinCEApi::registerKernel() {
         obj->signaled = false;
         obj->manual_reset = false;
         obj->mutex_owned = (a[1] != 0); // bInitialOwner
-        obj->owner_tid = obj->mutex_owned ? (uint32_t)pthread_self() : 0;
+        obj->owner_tid = obj->mutex_owned ? emu_.currentThread() : 0;
+        obj->recursion = obj->mutex_owned ? 1 : 0;
         {
             std::lock_guard<std::mutex> lk(sync_map_mutex_);
             sync_objects_[handle] = obj;
@@ -247,12 +273,11 @@ void WinCEApi::registerKernel() {
     L.registerApi("coredll.dll", "ReleaseMutex", [this](uint32_t* a, int n) -> uint32_t {
         auto obj = getSyncObject(a[0]);
         if (!obj || obj->type != SyncObject::MUTEX) return TRUE_VAL;
-        {
-            std::lock_guard<std::mutex> lk(obj->mtx);
+        if (!obj->mutex_owned || obj->owner_tid != emu_.currentThread()) return FALSE_VAL;
+        if (--obj->recursion == 0) {
             obj->mutex_owned = false;
             obj->owner_tid = 0;
         }
-        obj->cv.notify_one();
         return TRUE_VAL;
     });
 
@@ -273,11 +298,13 @@ void WinCEApi::registerKernel() {
     });
 
     L.registerApi("coredll.dll", "VirtualAlloc", [this](uint32_t* a, int n) -> uint32_t {
-        return emu_.guestAlloc(a[1]);
+        // Committing pages of an earlier reservation keeps their address
+        if (a[0] && GPTR(a[0])) return a[0];
+        return emu_.guestAlloc(a[1], 0x1000);
     });
 
     L.registerApi("coredll.dll", "VirtualFree", [this](uint32_t* a, int n) -> uint32_t {
-        emu_.guestFree(a[0]);
+        if (!(a[2] & 0x4000)) emu_.guestFree(a[0]); // MEM_DECOMMIT keeps the reservation
         return TRUE_VAL;
     });
 
@@ -344,7 +371,7 @@ void WinCEApi::registerKernel() {
             const char16_t* ws = (const char16_t*)GPTR(a[0]);
             std::string s;
             while (*ws && s.length() < 256) { s += (char)*ws; ws++; }
-            LOGI("WinCE Debug: %s", s.c_str());
+            if (s.find_first_not_of(" \r\n\t") != std::string::npos) LOGI("WinCE Debug: %s", s.c_str());
         }
         return 0;
     });
@@ -369,6 +396,7 @@ void WinCEApi::registerFile() {
         std::string real_path = vfs_.resolve(path);
         int fd = vfs_.openFile(real_path, a[1], a[4]);
         if (fd < 0) return INVALID_HANDLE_VALUE;
+        open_files_.insert((uint32_t)fd + 0x3000);
         return (uint32_t)fd + 0x3000;
     });
 
@@ -402,7 +430,10 @@ void WinCEApi::registerFile() {
 
     L.registerApi("coredll.dll", "SetFilePointer", [this](uint32_t* a, int n) -> uint32_t {
         int fd = (int)(a[0] - 0x3000);
-        off_t pos = lseek(fd, (int32_t)a[1], a[3]);
+        int32_t* high = a[2] ? (int32_t*)GPTR(a[2]) : nullptr;
+        int64_t dist = high ? ((int64_t)*high << 32) | a[1] : (int32_t)a[1];
+        off64_t pos = lseek64(fd, dist, a[3]);
+        if (high && pos >= 0) *high = (int32_t)(pos >> 32);
         return (uint32_t)pos;
     });
 
@@ -631,13 +662,14 @@ void WinCEApi::registerWindow() {
         if (quit_posted_.load()) return 0; // WM_QUIT
 
         uint32_t* msg = (uint32_t*)GPTR(a[0]);
-        if (!msg) { usleep(16000); return TRUE_VAL; }
+        if (!msg) { emu_.waitBlock(16); return TRUE_VAL; }
 
         // Check for queued messages
         {
             std::lock_guard<std::mutex> lock(msg_mutex_);
             if (!msg_queue_.empty()) {
                 auto& m = msg_queue_.front();
+                emu_.waitDone();
                 LOGI("GetMessageW: dequeue hwnd=0x%X msg=0x%X", m.hwnd, m.message);
                 msg[0] = m.hwnd;
                 msg[1] = m.message;
@@ -657,6 +689,7 @@ void WinCEApi::registerWindow() {
             auto now = std::chrono::steady_clock::now();
             for (auto& t : timers_) {
                 if (now >= t.next_fire) {
+                    emu_.waitDone();
                     msg[0] = t.hwnd;
                     msg[1] = WM_TIMER;
                     msg[2] = t.id;
@@ -670,6 +703,8 @@ void WinCEApi::registerWindow() {
             }
         }
 
+        if (emu_.waitBlock(16)) return 0;
+
         // Generate periodic WM_PAINT (~30fps)
         paint_counter_++;
         if (paint_counter_ >= 2) {
@@ -682,12 +717,10 @@ void WinCEApi::registerWindow() {
             msg[4] = (uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count());
             msg[5] = 0; msg[6] = 0;
-            usleep(16000);
             return TRUE_VAL;
         }
 
-        // Sleep and return a null message (WM_NULL = 0)
-        usleep(16000);
+        // Return a null message (WM_NULL = 0)
         msg[0] = main_hwnd_ ? main_hwnd_ : 0x1000;
         msg[1] = 0; // WM_NULL
         msg[2] = 0;
@@ -728,10 +761,12 @@ void WinCEApi::registerWindow() {
 
         auto it = hwnd_procs_.find(hwnd);
         if (it != hwnd_procs_.end() && it->second) {
-            LOGI("DispatchMessageW: hwnd=0x%X msg=0x%X wndproc=0x%08X", hwnd, message, it->second);
+            static int logged = 0;
+            if (++logged <= 50) LOGI("DispatchMessageW: hwnd=0x%X msg=0x%X wndproc=0x%08X", hwnd, message, it->second);
             emu_.requestGuestCall(it->second, hwnd, message, wParam, lParam);
         } else {
-            LOGI("DispatchMessageW: hwnd=0x%X msg=0x%X (no wndproc)", hwnd, message);
+            static int logged = 0;
+            if (++logged <= 50) LOGI("DispatchMessageW: hwnd=0x%X msg=0x%X (no wndproc)", hwnd, message);
         }
         return 0;
     });
@@ -1454,14 +1489,7 @@ void WinCEApi::registerMisc() {
     });
 
     L.registerApi("coredll.dll", "LocalReAlloc", [this](uint32_t* a, int n) -> uint32_t {
-        // bump allocator: allocate new, copy old data
-        uint32_t newAddr = emu_.guestAlloc(a[1]);
-        if (newAddr && a[0]) {
-            uint8_t* src = GPTR(a[0]);
-            uint8_t* dst = GPTR(newAddr);
-            if (src && dst) memcpy(dst, src, a[1]); // best-effort copy
-        }
-        return newAddr;
+        return emu_.guestRealloc(a[0], a[1]);
     });
 
     L.registerApi("coredll.dll", "GetProcessHeap", [this](uint32_t* a, int n) -> uint32_t {
@@ -1478,13 +1506,7 @@ void WinCEApi::registerMisc() {
     });
 
     L.registerApi("coredll.dll", "HeapReAlloc", [this](uint32_t* a, int n) -> uint32_t {
-        uint32_t newAddr = emu_.guestAlloc(a[3]);
-        if (newAddr && a[2]) {
-            uint8_t* src = GPTR(a[2]);
-            uint8_t* dst = GPTR(newAddr);
-            if (src && dst) memcpy(dst, src, a[3]);
-        }
-        return newAddr;
+        return emu_.guestRealloc(a[2], a[3]);
     });
 
     // --- Socket stubs (WS2.dll) ---
@@ -1515,16 +1537,11 @@ void WinCEApi::registerMisc() {
         return 0;
     });
     L.registerApi("coredll.dll", "realloc", [this](uint32_t* a, int n) -> uint32_t {
-        uint32_t newAddr = emu_.guestAlloc(a[1]);
-        if (newAddr && a[0]) {
-            uint8_t* src = GPTR(a[0]);
-            uint8_t* dst = GPTR(newAddr);
-            if (src && dst) memcpy(dst, src, a[1]);
-        }
-        return newAddr;
+        return emu_.guestRealloc(a[0], a[1]);
     });
     L.registerApi("coredll.dll", "calloc", [this](uint32_t* a, int n) -> uint32_t {
-        return emu_.guestAlloc(a[0] * a[1]);
+        const uint64_t bytes = (uint64_t)a[0] * a[1];
+        return bytes > 0xFFFFFFFFu ? 0 : emu_.guestAlloc((uint32_t)bytes);
     });
     // operator new (??2@YAPAXI@Z)
     L.registerApi("coredll.dll", "??2@YAPAXI@Z", [this](uint32_t* a, int n) -> uint32_t {
@@ -2021,7 +2038,12 @@ void WinCEApi::registerMisc() {
         return 0;
     });
     L.registerApi("coredll.dll", "__GetUserKData", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
+        switch (a[0]) {
+            case 0: return tlsBlock();             // lpvTls
+            case 8: return emu_.currentThread();   // SH_CURTHREAD
+            case 12: return 100;                   // SH_CURPROC, as GetCurrentProcessId
+            default: return 0;
+        }
     });
 
     // Memory mapping stubs
@@ -2074,6 +2096,7 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "TerminateThread", [this](uint32_t* a, int n) -> uint32_t {
+        emu_.terminateThread(a[0]);
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "GetExitCodeThread", [this](uint32_t* a, int n) -> uint32_t {
@@ -2111,9 +2134,6 @@ void WinCEApi::registerMisc() {
         }
         char16_t* wname = (char16_t*)(fd + 40);
         for (size_t i = 0; i < name.length() && i < 259; i++) wname[i] = (char16_t)(unsigned char)name[i];
-        return TRUE_VAL;
-    });
-    L.registerApi("coredll.dll", "ReleaseMutex", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "InterlockedIncrement", [this](uint32_t* a, int n) -> uint32_t {
@@ -2378,15 +2398,6 @@ void WinCEApi::registerMisc() {
     });
 
     // --- Additional CRT functions ---
-    L.registerApi("coredll.dll", "qsort", [this](uint32_t* a, int n) -> uint32_t {
-        // qsort(base, num, width, compare) - compare is ARM function pointer
-        void* base = (void*)GPTR(a[0]);
-        size_t num = a[1], width = a[2];
-        typedef int (*CmpFunc)(const void*, const void*);
-        CmpFunc cmp = (CmpFunc)GPTR(a[3]);
-        if (base && cmp) qsort(base, num, width, cmp);
-        return 0;
-    });
     L.registerApi("coredll.dll", "_itoa", [this](uint32_t* a, int n) -> uint32_t {
         char* buf = (char*)GPTR(a[1]);
         int radix = (int)a[2];
@@ -2461,8 +2472,7 @@ void WinCEApi::registerMisc() {
         return matched;
     });
     L.registerApi("coredll.dll", "_msize", [this](uint32_t* a, int n) -> uint32_t {
-        // Returns size of malloc block — not portable, return 0
-        return 0;
+        return emu_.guestSize(a[0]);
     });
     L.registerApi("coredll.dll", "_XcptFilter", [this](uint32_t* a, int n) -> uint32_t {
         return 1; // EXCEPTION_EXECUTE_HANDLER
@@ -2477,25 +2487,8 @@ void WinCEApi::registerMisc() {
     L.registerApi("coredll.dll", "__security_gen_cookie2", [this](uint32_t* a, int n) -> uint32_t {
         return 0x12345678; // arbitrary security cookie
     });
-    L.registerApi("coredll.dll", "longjmp", [this](uint32_t* a, int n) -> uint32_t {
-        // Can't really implement longjmp through the thunk — stub
-        LOGW("longjmp called — cannot emulate through thunk, returning");
-        return 0;
-    });
-    L.registerApi("coredll.dll", "setjmp", [this](uint32_t* a, int n) -> uint32_t {
-        // setjmp returns 0 on first call
-        return 0;
-    });
 
     // MSVC runtime helpers
-    L.registerApi("coredll.dll", "??_M@YAXPAXIHP6AX0@Z@Z", [this](uint32_t* a, int n) -> uint32_t {
-        // __ehvec_dtor — array destructor iterator; call dtor for each element
-        return 0; // stub
-    });
-    L.registerApi("coredll.dll", "??_L@YAXPAXIHP6AX0@Z1@Z", [this](uint32_t* a, int n) -> uint32_t {
-        // __ehvec_ctor — array constructor iterator
-        return 0; // stub
-    });
     L.registerApi("coredll.dll", "?terminate@std@@YAXXZ", [this](uint32_t* a, int n) -> uint32_t {
         LOGW("std::terminate called");
         return 0;
@@ -2503,7 +2496,7 @@ void WinCEApi::registerMisc() {
 
     // WinCE message queue APIs
     L.registerApi("coredll.dll", "CreateMsgQueue", [this](uint32_t* a, int n) -> uint32_t {
-        return 0x5000; // fake handle
+        return kMsgQueueHandle;
     });
     L.registerApi("coredll.dll", "CloseMsgQueue", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
@@ -2613,26 +2606,22 @@ void WinCEApi::registerMisc() {
 
     // --- Thread Local Storage ---
     L.registerApi("coredll.dll", "TlsAlloc", [this](uint32_t* a, int n) -> uint32_t {
-        pthread_key_t key;
-        if (pthread_key_create(&key, nullptr) == 0) return (uint32_t)key;
-        return 0xFFFFFFFF;
+        return next_tls_slot_ < 64 ? next_tls_slot_++ : 0xFFFFFFFF;
     });
     L.registerApi("coredll.dll", "TlsFree", [this](uint32_t* a, int n) -> uint32_t {
-        pthread_key_delete((pthread_key_t)a[0]);
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "TlsGetValue", [this](uint32_t* a, int n) -> uint32_t {
-        static std::unordered_map<uint32_t, uint32_t> tls_map;
-        auto it = tls_map.find(a[0]);
-        return it != tls_map.end() ? it->second : 0;
+        return a[0] < 64 ? GU32(tlsBlock() + a[0] * 4) : 0;
     });
     L.registerApi("coredll.dll", "TlsSetValue", [this](uint32_t* a, int n) -> uint32_t {
-        static std::unordered_map<uint32_t, uint32_t> tls_map;
-        tls_map[a[0]] = a[1];
+        if (a[0] >= 64) return FALSE_VAL;
+        GU32(tlsBlock() + a[0] * 4) = a[1];
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "TlsCall", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
+        if (a[0] == 0) return next_tls_slot_ < 64 ? next_tls_slot_++ : 0xFFFFFFFF; // TLS_FUNCALLOC
+        return TRUE_VAL;
     });
 
     // --- Sync / Exception ---
@@ -2730,7 +2719,10 @@ void WinCEApi::registerMisc() {
     L.registerApi("WS2.dll", "shutdown", [this](uint32_t* a, int n) -> uint32_t { return 0; });
     L.registerApi("WS2.dll", "WSAGetLastError", [this](uint32_t* a, int n) -> uint32_t { return 0; });
     L.registerApi("WS2.dll", "sendto", [this](uint32_t* a, int n) -> uint32_t { return -1; });
-    L.registerApi("WS2.dll", "recvfrom", [this](uint32_t* a, int n) -> uint32_t { return -1; });
+    L.registerApi("WS2.dll", "recvfrom", [this](uint32_t* a, int n) -> uint32_t {
+        emu_.waitBlock(100); // no network, but the caller expects this to block
+        return -1;
+    });
 
     // --- MNSearch_DLL stubs ---
     L.registerApi("MNSearch_DLL.dll", "IS_Create", [this](uint32_t* a, int n) -> uint32_t { return 0; });
@@ -3083,19 +3075,14 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glGetIntegerv, gl1::glGetIntegerv(a[0], (int*)GPTR(a[1])));
     L.registerApi("libGLES_CM.dll", "glGetString", [this](uint32_t* a, int n) -> uint32_t {
         gl1::ensureCurrent();
-        if (!gl1::glGetString) return 0;
-        const char* s = (const char*)gl1::glGetString(a[0]);
-        if (!s) s = "";
-        size_t len = strlen(s) + 1;
-        uint32_t addr = emu_.guestAlloc(len);
+        static std::unordered_map<uint32_t, uint32_t> cache;
+        uint32_t& addr = cache[a[0]];
         if (!addr) {
-            // Fallback: use a small static guest buffer
-            static uint32_t fallback = 0;
-            if (!fallback) fallback = emu_.guestAlloc(256);
-            if (fallback) { memcpy(GPTR(fallback), s, std::min(len, (size_t)255)); ((char*)GPTR(fallback))[255] = 0; }
-            return fallback;
+            const char* str = gl1::glGetString ? (const char*)gl1::glGetString(a[0]) : nullptr;
+            if (!str) str = "";
+            addr = emu_.guestAlloc(strlen(str) + 1);
+            if (addr) memcpy(GPTR(addr), str, strlen(str) + 1);
         }
-        memcpy(GPTR(addr), s, len);
         return addr;
     });
     GL_FWD(glHint, gl1::glHint(a[0], a[1]));
@@ -3199,14 +3186,16 @@ void WinCEApi::registerOpenGL() {
 }
 
 void WinCEApi::runPendingThreads() {
-    while (!pending_threads_.empty()) {
-        auto t = pending_threads_.front();
-        pending_threads_.erase(pending_threads_.begin());
-        // Allocate a separate 64KB stack for this thread
-        uint32_t thread_stack = emu_.guestAlloc(0x10000);
-        uint32_t thread_sp = thread_stack ? (thread_stack + 0x10000 - 16) : 0;
-        LOGI("Running queued thread: start=0x%08X param=0x%08X handle=0x%X sp=0x%08X",
-             t.startAddr, t.param, t.handle, thread_sp);
-        emu_.requestGuestCall(t.startAddr, t.param, 0, 0, 0, thread_sp);
+    for (auto& t : pending_threads_) {
+        uint32_t stack = emu_.guestAlloc(t.stack_size);
+        if (!stack) {
+            LOGW("No memory for the stack of thread 0x%X", t.handle);
+            setSignaled(t.handle);
+            continue;
+        }
+        thread_stacks_[t.handle] = stack;
+        uint32_t sp = stack + (t.stack_size & ~15u) - 16;
+        emu_.requestGuestCall(t.startAddr, t.param, 0, 0, 0, sp, t.handle);
     }
+    pending_threads_.clear();
 }

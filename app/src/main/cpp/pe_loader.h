@@ -105,6 +105,8 @@ public:
     bool load(const std::string& path, const std::string& name = "");
     bool loadDll(const std::string& path, const std::string& name);
     void registerApi(const std::string& dll, const std::string& func, ApiFunction handler);
+    // Implement an API with ARM code executed by the guest itself
+    void registerNative(const std::string& dll, const std::string& func, const std::vector<uint32_t>& code);
 
     uint32_t getEntryPoint() const;
     uint32_t getImageBase() const;

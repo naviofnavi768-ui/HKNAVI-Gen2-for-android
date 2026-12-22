@@ -2,6 +2,7 @@
 #include "pe_loader.h"
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <mutex>
 #include <condition_variable>
@@ -100,16 +101,31 @@ private:
         bool manual_reset;
         bool mutex_owned;
         uint32_t owner_tid;
+        uint32_t recursion = 0;
     };
     std::mutex sync_map_mutex_;
     std::unordered_map<uint32_t, std::shared_ptr<SyncObject>> sync_objects_;
     std::shared_ptr<SyncObject> getSyncObject(uint32_t handle);
+    uint32_t createEvent(bool manual_reset, bool signaled);
+    void setSignaled(uint32_t handle);
+    bool isSignaled(uint32_t handle);
+    void acquire(uint32_t handle);
+    uint32_t waitObjects(const uint32_t* handles, uint32_t count, bool all, uint32_t timeout_ms);
+
+    // Per-thread TLS block; slots are read directly by code using __GetUserKData(0)
+    std::unordered_map<uint32_t, uint32_t> tls_blocks_;
+    uint32_t next_tls_slot_ = 4;
+    uint32_t tlsBlock();
+
+    std::unordered_map<uint32_t, uint32_t> thread_stacks_; // tid -> allocation
+    std::unordered_set<uint32_t> open_files_;
 
     // Cooperative threading: queued thread entries to run during Wait/Sleep
     struct PendingThread {
         uint32_t startAddr;
         uint32_t param;
         uint32_t handle;
+        uint32_t stack_size;
     };
     std::vector<PendingThread> pending_threads_;
     void runPendingThreads();
