@@ -212,6 +212,15 @@ Java_com_euavn_naviemu_NaviEngine_nativeButtonEvent(JNIEnv* env, jobject thiz,
     if (g_api && key) g_api->headUnitSend({0x60, 2, key, 1});
 }
 
+JNIEXPORT jintArray JNICALL
+Java_com_euavn_naviemu_NaviEngine_nativeTakeVoice(JNIEnv* env, jobject thiz) {
+    const auto ids = g_api ? g_api->takeVoice() : std::vector<int32_t>();
+    if (ids.empty()) return nullptr;
+    jintArray out = env->NewIntArray((jsize)ids.size());
+    if (out) env->SetIntArrayRegion(out, 0, (jsize)ids.size(), ids.data());
+    return out;
+}
+
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeGLInit(JNIEnv* env, jobject thiz,
     jint width, jint height) {
@@ -229,14 +238,15 @@ Java_com_euavn_naviemu_NaviEngine_nativeGLResize(JNIEnv* env, jobject thiz,
 JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeGLRender(JNIEnv* env, jobject thiz) {
     if (g_gl && g_api) {
-        if (g_gl_needs_init) {
+        const bool fresh = g_gl_needs_init;
+        if (fresh) {
             g_gl->init(800, 480);
             g_gl_needs_init = false;
         }
         g_gl->setSurfaceSize(g_surface_w, g_surface_h);
         g_gl->beginFrame();
         int fw = 0, fh = 0;
-        auto* buf = g_api->getFrame(&fw, &fh);
+        auto* buf = g_api->getFrame(&fw, &fh, fresh);
         g_gl->renderFramebuffer(buf, fw, fh);
         g_gl->endFrame();
     }

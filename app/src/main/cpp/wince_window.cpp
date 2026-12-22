@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "WinCEApi", __VA_ARGS__)
 #define GPTR(addr) (emu_.getMemPtr((uint32_t)(addr)))
@@ -13,6 +14,7 @@
 static constexpr uint32_t kScreenW = 800, kScreenH = 480;
 static constexpr uint32_t WS_CHILD_ = 0x40000000, WS_VISIBLE_ = 0x10000000, WS_DISABLED_ = 0x08000000;
 static constexpr uint32_t kHeadUnit = 0xF0C0; // window of the car's main program, see headUnitReceive
+static constexpr uint32_t kVoicePlayer = 0xF0C8; // window of SAFPlayer.exe, see voiceReceive
 static constexpr uint32_t kCallOutSvc = 0xF00000, kCallOutDone = 0xF00001; // see guest_native.c
 
 using Clock = std::chrono::steady_clock;
@@ -173,6 +175,42 @@ uint32_t WinCEApi::headUnitReceive(uint32_t msg, uint32_t copydata) {
         headUnitSend({0xD0, 2, 0xD1, volume_});
     }
     return TRUE_VAL;
+}
+
+// --- Voice ---
+// The program has no sound output of its own. It sends the ids of recorded phrases to SAFPlayer.exe:
+// D1, number of bytes after this one, command, data. Command 2 plays a list: a 16-bit header
+// with the number of phrases in bits 3-7, then a 16-bit flag and a 32-bit id for each.
+
+uint32_t WinCEApi::voiceReceive(uint32_t msg, uint32_t copydata) {
+    if (msg != 0x004A /*WM_COPYDATA*/ || !copydata) return 0;
+    const auto* cds = (const uint32_t*)GPTR(copydata); // dwData, cbData, lpData
+    const uint8_t* p = cds[2] ? GPTR(cds[2]) : nullptr;
+    if (!p || cds[1] < 3 || p[0] != 0xD1) return 0;
+    std::lock_guard<std::mutex> lock(msg_mutex_);
+    if (p[2] == 2 && cds[1] >= 5) {
+        const uint32_t count = (p[3] >> 3) & 0x1F;
+        std::string ids;
+        for (uint32_t i = 0; i < count && 5 + (i + 1) * 6 <= cds[1]; i++) {
+            int32_t id;
+            memcpy(&id, p + 5 + i * 6 + 2, 4);
+            voice_.push_back(id);
+            char b[12];
+            snprintf(b, sizeof b, " %08X", id);
+            ids += b;
+        }
+        LOGI("Voice: play%s", ids.c_str());
+    } else {
+        LOGI("Voice: command %d", p[2]); // 3: stop, 4: mute
+        voice_.assign(1, 0);
+    }
+    if (voice_.size() > 64) voice_.erase(voice_.begin(), voice_.end() - 64);
+    return TRUE_VAL;
+}
+
+std::vector<int32_t> WinCEApi::takeVoice() {
+    std::lock_guard<std::mutex> lock(msg_mutex_);
+    return std::exchange(voice_, {});
 }
 
 // Turn pending head unit messages into window messages
@@ -513,7 +551,8 @@ void WinCEApi::registerWindow() {
         const std::string title = a[1] ? readName(GPTR(a[1])) : "";
         for (auto& [h, w] : windows_)
             if (!w.parent && (!a[0] || w.cls == cls) && (!a[1] || w.title == title)) return h;
-        return a[0] && cls == "UcomH" ? kHeadUnit : 0;
+        if (!a[0]) return 0;
+        return cls == "UcomH" ? kHeadUnit : cls == "SAFPlayer" ? kVoicePlayer : 0;
     });
     L.registerApi("coredll.dll", "GetClassNameW", [this](uint32_t* a, int) -> uint32_t {
         Window* w = window(a[0]);
@@ -568,15 +607,22 @@ void WinCEApi::registerWindow() {
         auto* msg = (uint32_t*)GPTR(a[0]);
         if (!a[0] || !msg) return 0xFFFFFFFF;
         const bool main = emu_.currentThread() == DynarmicEmu::kMainThread;
+        if (main && repaint_start_ != Clock::time_point{}) {
+            // Spend at most a fifth of the time on the repaints below
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - repaint_start_).count();
+            repaint_ms_ = (uint32_t)std::clamp<int64_t>(ms * 4, 33, 250);
+            repaint_start_ = {};
+        }
         if (nextMessage(msg, a[1], a[2], a[3], true)) {
             emu_.waitDone();
             return TRUE_VAL;
         }
         if (main && quit_posted_.load()) { emu_.waitDone(); msg[1] = WM_QUIT; return 0; }
-        if (emu_.waitBlock(main ? 33 : DynarmicEmu::kInfinite)) return 0;
+        if (emu_.waitBlock(main ? repaint_ms_ : DynarmicEmu::kInfinite)) return 0;
 
         // Keep an idle main window repainting: it draws its children from WM_PAINT, and
         // whatever invalidates it on the real device may not be emulated
+        repaint_start_ = Clock::now();
         msg[0] = main_hwnd_;
         msg[1] = WM_PAINT;
         msg[2] = msg[3] = 0;
@@ -601,6 +647,7 @@ void WinCEApi::registerWindow() {
 
     registerCallOut("SendMessageW", [this, lastResult](uint32_t* a) -> uint32_t {
         if (a[0] == kHeadUnit) return headUnitReceive(a[1], a[3]);
+        if (a[0] == kVoicePlayer) return voiceReceive(a[1], a[3]);
         callWindow(a[0], a[1], a[2], a[3]);
         out_then_ = lastResult;
         return 0;

@@ -2,7 +2,10 @@ package com.euavn.naviemu;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Point;
 import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationListener;
@@ -14,8 +17,10 @@ import android.os.Environment;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.core.app.ActivityCompat;
@@ -37,6 +42,10 @@ public class MainActivity extends Activity implements LocationListener {
     private String dataPath;
     private int satelliteCount = 0;
     private Timer statusTimer;
+    private VoicePlayer voicePlayer;
+    private volatile String gpsStatus = "GPS: 신호 기다리는 중";
+    private long lastGpsFix = 0;
+    private long keepStatusUntil = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +77,7 @@ public class MainActivity extends Activity implements LocationListener {
 
         // Buttons
         setupButtons();
+        applyOrientation(getResources().getConfiguration().orientation);
 
         // Find data directory
         dataPath = findDataPath();
@@ -89,16 +99,64 @@ public class MainActivity extends Activity implements LocationListener {
         Button btnLog = findViewById(R.id.btn_log);
         btnLog.setOnClickListener(v -> new Thread(() -> {
             String saved = saveLog("naviemu_log.txt");
-            runOnUiThread(() -> statusText.setText(saved != null
-                ? "로그 저장됨: " + saved : "로그 저장 실패"));
+            runOnUiThread(() -> {
+                keepStatusUntil = System.currentTimeMillis() + 5000;
+                statusText.setText(saved != null ? "로그 저장됨: " + saved : "로그 저장 실패");
+            });
         }).start());
+
+        Button btnRotate = findViewById(R.id.btn_rotate);
+        applyRotation(btnRotate, getPreferences(MODE_PRIVATE).getInt("rotation", 0));
+        btnRotate.setOnClickListener(v -> {
+            int next = (getPreferences(MODE_PRIVATE).getInt("rotation", 0) + 1) % 3;
+            getPreferences(MODE_PRIVATE).edit().putInt("rotation", next).apply();
+            applyRotation(btnRotate, next);
+        });
 
         // Show button bar
         findViewById(R.id.button_bar).setVisibility(View.VISIBLE);
     }
 
+    private void applyRotation(Button button, int mode) {
+        final String[] names = {"회전:자동", "회전:가로", "회전:세로"};
+        final int[] orientations = {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+        };
+        button.setText(names[mode]);
+        setRequestedOrientation(orientations[mode]);
+    }
+
+    // The activity handles rotation itself: recreating it would restart the navigation program
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        applyOrientation(config.orientation);
+        hideSystemUI();
+    }
+
+    private void applyOrientation(int orientation) {
+        final boolean portrait = orientation == Configuration.ORIENTATION_PORTRAIT;
+        final int match = ViewGroup.LayoutParams.MATCH_PARENT;
+        final float density = getResources().getDisplayMetrics().density;
+        LinearLayout root = findViewById(R.id.root);
+        LinearLayout bar = findViewById(R.id.button_bar);
+        root.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        if (portrait) {
+            // Full width in the navigation screen's own shape, large buttons in the rest
+            Point real = new Point();
+            getWindowManager().getDefaultDisplay().getRealSize(real);
+            glSurface.setLayoutParams(new LinearLayout.LayoutParams(match, Math.min(real.x, real.y) * 480 / 800));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(match, 0, 1));
+        } else {
+            glSurface.setLayoutParams(new LinearLayout.LayoutParams(0, match, 1));
+            bar.setLayoutParams(new LinearLayout.LayoutParams((int) (92 * density), match));
+        }
+    }
+
     // Apps may read their own logcat without any permission or PC.
-    private String saveLog(String fileName) {
+    private synchronized String saveLog(String fileName) {
         String[] dirs = {
             dataPath,
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).getPath(),
@@ -193,6 +251,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (exePath != null) {
             statusText.setText("Starting: " + exePath);
             NaviEngine.nativeStart(exePath);
+            voicePlayer = new VoicePlayer(dataPath);
             startStatusPolling();
         } else {
             statusText.setText("Put navi files in: " + dataPath + "/DiskA/");
@@ -205,18 +264,20 @@ public class MainActivity extends Activity implements LocationListener {
             @Override
             public void run() {
                 String status = NaviEngine.nativeGetStatus();
-                if (status != null && !status.isEmpty()) {
-                    runOnUiThread(() -> statusText.setText(status));
-                }
+                runOnUiThread(() -> {
+                    // A saved-log message stays for a while
+                    if (System.currentTimeMillis() < keepStatusUntil) return;
+                    statusText.setText(gpsStatus + (status == null || status.startsWith("Running") ? "" : "\n" + status));
+                });
             }
-        }, 500, 500);
+        }, 1000, 1000);
 
         statusTimer.scheduleAtFixedRate(new TimerTask() {
             @Override
             public void run() {
                 saveLog("naviemu_log.txt");
             }
-        }, 2000, 5000);
+        }, 5000, 30000); // copying the whole log is slow, so not too often
     }
 
     private String findNaviExe() {
@@ -239,8 +300,21 @@ public class MainActivity extends Activity implements LocationListener {
         locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED) {
-            locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER, 1000, 0, this);
+            // The network position is rough but works indoors; it only fills in until GPS has a fix
+            Location last = null;
+            for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+                try {
+                    Location known = locationManager.getLastKnownLocation(provider);
+                    if (known != null && (last == null || known.getTime() > last.getTime())) last = known;
+                    locationManager.requestLocationUpdates(provider, 1000, 0, this);
+                    Log.i(TAG, "Location provider " + provider + " enabled=" + locationManager.isProviderEnabled(provider));
+                } catch (Exception e) {
+                    Log.w(TAG, "No location provider " + provider, e);
+                }
+            }
+            if (last != null) sendLocation(last);
+            if (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER))
+                gpsStatus = "GPS: 휴대폰 위치 기능이 꺼져 있음";
 
             // Track satellite count
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -257,23 +331,34 @@ public class MainActivity extends Activity implements LocationListener {
             }
 
             Log.i(TAG, "GPS started");
+        } else {
+            gpsStatus = "GPS: 위치 권한이 없음";
+            Log.w(TAG, "No location permission");
         }
     }
 
     @Override
     public void onLocationChanged(Location loc) {
+        final long now = System.currentTimeMillis();
+        final boolean gps = LocationManager.GPS_PROVIDER.equals(loc.getProvider());
+        if (gps) lastGpsFix = now;
+        else if (now - lastGpsFix < 10000) return;
+        sendLocation(loc);
+        gpsStatus = String.format("%s: %.5f, %.5f\n%.0f km/h 위성 %d", gps ? "GPS" : "대략 위치",
+            loc.getLatitude(), loc.getLongitude(), loc.getSpeed() * 3.6f, satelliteCount);
+    }
+
+    private void sendLocation(Location loc) {
         NaviEngine.nativeUpdateGps(
             loc.getLatitude(), loc.getLongitude(), loc.getAltitude(),
             loc.getSpeed(), loc.getBearing(), loc.getAccuracy(),
             satelliteCount, true
         );
-
-        runOnUiThread(() -> statusText.setText(String.format(
-            "GPS: %.5f, %.5f | Speed: %.0f km/h | Sat: %d",
-            loc.getLatitude(), loc.getLongitude(),
-            loc.getSpeed() * 3.6f, satelliteCount
-        )));
     }
+
+    // The base class has no body for this on older versions of Android
+    @Override
+    public void onStatusChanged(String provider, int status, Bundle extras) {}
 
     @Override
     public void onProviderEnabled(String provider) {}
@@ -308,6 +393,8 @@ public class MainActivity extends Activity implements LocationListener {
     protected void onDestroy() {
         super.onDestroy();
         if (statusTimer != null) statusTimer.cancel();
+        if (voicePlayer != null) voicePlayer.close();
+        if (locationManager != null) locationManager.removeUpdates(this);
         NaviEngine.nativeStop();
     }
 

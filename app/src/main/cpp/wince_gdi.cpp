@@ -673,15 +673,21 @@ bool Gdi::takeDirty() {
     return std::exchange(dirty_, false);
 }
 
+// gl holds its bottom row first
 void Gdi::compose(const uint8_t* gl, uint8_t* out) {
-    static const uint32_t key = to565(kKey);
+    // Same as comparing to565(), in a form the compiler turns into vector code
+    static constexpr uint32_t k565 = 0xF8FCF8, key = kKey & k565;
+    static const std::vector<uint32_t> black(kW);
+    auto* dst = reinterpret_cast<uint32_t*>(out);
     std::lock_guard<std::mutex> lk(screen_mutex_);
-    for (int i = 0; i < kW * kH; i++, out += 4) {
-        const uint32_t c = screen_[i];
-        if (to565(c) != key) { out[0] = c >> 16; out[1] = c >> 8; out[2] = c; }
-        else if (gl) memcpy(out, gl + i * 4, 3);
-        else out[0] = out[1] = out[2] = 0;
-        out[3] = 255;
+    for (int y = 0; y < kH; y++, dst += kW) {
+        const uint32_t* ui = &screen_[y * kW];
+        const uint32_t* map = gl ? reinterpret_cast<const uint32_t*>(gl) + (kH - 1 - y) * kW : black.data();
+        for (int x = 0; x < kW; x++) {
+            const uint32_t c = ui[x];
+            const uint32_t rgba = (c >> 16 & 0xFF) | (c & 0xFF00) | (c & 0xFF) << 16;
+            dst[x] = ((c & k565) == key ? map[x] : rgba) | 0xFF000000;
+        }
     }
 }
 

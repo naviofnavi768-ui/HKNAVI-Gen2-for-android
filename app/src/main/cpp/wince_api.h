@@ -61,7 +61,7 @@ class WinCEApi {
 public:
     WinCEApi(PELoader& loader, VirtualFS& vfs, GpsBridge& gps, DynarmicEmu& emu);
     void registerAll();
-    uint8_t* getFrame(int* w, int* h);
+    uint8_t* getFrame(int* w, int* h, bool force = false);
 
     DynarmicEmu& emu() { return emu_; }
 
@@ -69,6 +69,8 @@ public:
     void postTouch(int action, float x, float y);
     // Queue a message from the car's main program: device, length, function, data. At least 4 bytes.
     void headUnitSend(std::vector<uint8_t> bytes);
+    // Ids of the voice phrases to play since the last call; 0 means stop what is playing
+    std::vector<int32_t> takeVoice();
 
 private:
     void registerKernel();
@@ -143,6 +145,12 @@ private:
     uint8_t volume_ = 10;
     uint32_t headUnitReceive(uint32_t msg, uint32_t copydata);
     void headUnitDeliver();
+
+    std::vector<int32_t> voice_; // guarded by msg_mutex_
+    uint32_t voiceReceive(uint32_t msg, uint32_t copydata);
+
+    uint32_t repaint_ms_ = 33;   // see GetMessageW
+    std::chrono::steady_clock::time_point repaint_start_{};
 
     // Timers
     std::mutex timer_mutex_;

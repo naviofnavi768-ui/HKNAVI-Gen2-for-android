@@ -326,18 +326,10 @@ uint32_t PELoader::resolveApiAddress(const std::string& dll, const std::string& 
             name_storage.push_back(key);
             const char* stored_name = name_storage.back().c_str();
 
-            emu_.registerSvc(svc, [this, handler = fit->second, stored_name](uint32_t* args, int nargs) -> uint32_t {
-                static int total = 0;
-                static std::unordered_map<const char*, bool> seen;
-                total++;
-                if (!seen[stored_name]) {
-                    seen[stored_name] = true;
-                    __android_log_print(ANDROID_LOG_INFO, "PELoader",
-                        "FIRST CALL: %s (at total=%d)", stored_name, total);
-                }
-                if (total <= 100 || (total % 50000) == 0) {
-                    __android_log_print(ANDROID_LOG_INFO, "PELoader",
-                        "API call: %s (total=%d)", stored_name, total);
+            emu_.registerSvc(svc, [this, handler = fit->second, stored_name, seen = false](uint32_t* args, int nargs) mutable -> uint32_t {
+                if (!seen) {
+                    seen = true;
+                    __android_log_print(ANDROID_LOG_INFO, "PELoader", "FIRST CALL: %s", stored_name);
                 }
                 // Waiting calls are re-issued until they finish and would use up the trace
                 if (trace_left_ <= 0 || emu_.currentThread() != trace_tid_ ||

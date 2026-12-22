@@ -3,6 +3,8 @@
 #include <cstring>
 #include <algorithm>
 #include <optional>
+#include <sched.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include "dynarmic/interface/A32/a32.h"
@@ -72,15 +74,28 @@ public:
             emu->jit_->HaltExecution(Dynarmic::HaltReason::UserDefined2);
             return;
         }
-        auto it = emu->svc_handlers_.find(swi);
-        if (it != emu->svc_handlers_.end()) {
+        SvcEntry* entry = nullptr;
+        if (swi < emu->svc_table_.size()) {
+            entry = emu->svc_table_[swi];
+        } else if (auto it = emu->svc_handlers_.find(swi); it != emu->svc_handlers_.end()) {
+            entry = &it->second;
+        }
+        if (entry) {
             auto& regs = emu->jit_->Regs();
-            uint32_t sp = regs[13];
+            const uint32_t sp = regs[13];
             uint32_t args[16] = {regs[0], regs[1], regs[2], regs[3]};
-            for (int i = 4; i < 16; i++) args[i] = emu->read32(sp + (i - 4) * 4);
+            const uint8_t* stack = (sp & 0xFFF) <= 0x1000 - 48 ? emu->getMemPtr(sp) : nullptr;
+            if (stack) memcpy(args + 4, stack, 48);
+            else for (int i = 4; i < 16; i++) args[i] = emu->read32(sp + (i - 4) * 4);
+            // Reading the clock costs as much as a short call, so time one call in 16
+            const bool timed = (++entry->calls & 15) == 0;
+            std::chrono::steady_clock::time_point t0;
+            if (timed) t0 = std::chrono::steady_clock::now();
+            const uint64_t idle0 = emu->idle_ns_;
             emu->in_svc_ = true;
-            uint32_t ret = it->second.handler(args, 16);
+            uint32_t ret = entry->handler(args, 16);
             emu->in_svc_ = false;
+            if (timed) entry->ns += 16 * ((std::chrono::steady_clock::now() - t0).count() - (emu->idle_ns_ - idle0));
             if (emu->retry_svc_) {
                 emu->retry_svc_ = false;
                 regs[15] -= 4; // thunks are ARM code, so this re-issues the SVC
@@ -123,6 +138,7 @@ DynarmicEmu::~DynarmicEmu() {
 }
 
 bool DynarmicEmu::allocateMemory(uint32_t base, uint32_t size) {
+    size = (size + 0xFFF) & ~0xFFFu; // only whole pages can be mapped
     regions_.push_back({base, size, std::vector<uint8_t>(size, 0)});
     auto& mem = regions_.back().data;
     for (uint32_t off = 0; off + 0x1000 <= size; off += 0x1000)
@@ -148,12 +164,6 @@ DynarmicEmu::MemRegion* DynarmicEmu::findRegion(uint32_t vaddr) const {
     return nullptr;
 }
 
-uint8_t* DynarmicEmu::getMemPtr(uint32_t vaddr) const {
-    auto* r = findRegion(vaddr);
-    if (!r) return nullptr;
-    return r->data.data() + (vaddr - r->base);
-}
-
 uint32_t DynarmicEmu::read32(uint32_t vaddr) const {
     auto* p = getMemPtr(vaddr);
     if (!p) return 0;
@@ -166,10 +176,62 @@ void DynarmicEmu::write32(uint32_t vaddr, uint32_t val) {
 }
 
 void DynarmicEmu::registerSvc(uint32_t svc_num, ApiFunction handler, const char* name) {
-    svc_handlers_[svc_num] = {handler, name};
+    SvcEntry& entry = svc_handlers_[svc_num]; // map entries never move
+    entry = {std::move(handler), name};
+    if (svc_num >= kSvcTable) return;
+    if (svc_table_.empty()) svc_table_.resize(kSvcTable);
+    svc_table_[svc_num] = &entry;
+}
+
+// All guest threads share this host thread, so its speed is the program's speed.
+// Keep it on the fast cores: left alone, Android moves it to a slow one after each short sleep.
+static void preferFastCores() {
+    setpriority(PRIO_PROCESS, gettid(), -8);
+    long freq[64] = {}, best = 0;
+    const int cpus = std::min<int>(64, sysconf(_SC_NPROCESSORS_CONF));
+    for (int i = 0; i < cpus; i++) {
+        char path[80];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        if (FILE* f = fopen(path, "r")) {
+            if (fscanf(f, "%ld", &freq[i]) != 1) freq[i] = 0;
+            fclose(f);
+        }
+        best = std::max(best, freq[i]);
+    }
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (int i = 0; i < cpus; i++) if (best && freq[i] >= best / 10 * 8) CPU_SET(i, &set);
+    const int n = CPU_COUNT(&set);
+    // One core alone could be busy with something else
+    const bool pinned = n >= 2 && n < cpus && sched_setaffinity(0, sizeof set, &set) == 0;
+    LOGI("CPU: %d cores, %d fast (%ld kHz), pinned=%d", cpus, n, best, pinned);
+}
+
+void DynarmicEmu::logStats() {
+    const auto now = std::chrono::steady_clock::now();
+    const uint64_t ns = (now - stats_start_).count();
+    if (ns < 10'000'000'000ull) return;
+    uint64_t api = 0;
+    std::vector<SvcEntry*> top;
+    for (auto& [num, e] : svc_handlers_) if (e.calls) { api += e.ns; top.push_back(&e); }
+    const size_t n = std::min<size_t>(top.size(), 8);
+    std::partial_sort(top.begin(), top.begin() + n, top.end(), [](auto* a, auto* b) { return a->ns > b->ns; });
+    std::string s;
+    char b[96];
+    for (size_t i = 0; i < n; i++) {
+        const char* bang = strchr(top[i]->name, '!');
+        snprintf(b, sizeof b, " %.40s=%ux%.0fms", bang ? bang + 1 : top[i]->name, top[i]->calls, top[i]->ns / 1e6);
+        s += b;
+    }
+    LOGI("PERF: idle %.0f%% api %.0f%% program %.0f%% |%s", 100.0 * idle_ns_ / ns, 100.0 * api / ns,
+         std::max(0.0, 100.0 - 100.0 * (idle_ns_ + api) / ns), s.c_str());
+    for (auto& [num, e] : svc_handlers_) { e.calls = 0; e.ns = 0; }
+    idle_ns_ = 0;
+    stats_start_ = now;
 }
 
 void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
+    preferFastCores();
     Dynarmic::A32::UserConfig config;
     config.callbacks = callbacks_.get();
     config.arch_version = Dynarmic::A32::ArchVersion::v7;
@@ -198,7 +260,9 @@ void DynarmicEmu::run(uint32_t entry_point, uint32_t stack_ptr) {
          regs[15], stack_ptr, (entry_point & 1) ? 1 : 0);
 
     running_ = true;
+    stats_start_ = std::chrono::steady_clock::now();
     while (running_) {
+        logStats();
         runPendingCalls();
         runSuspendedThreads();
 
@@ -319,8 +383,13 @@ bool DynarmicEmu::waitBlock(uint32_t timeout_ms) {
         return false;
     }
     retry_svc_ = true;
-    // Every thread is blocked once this many retries pass without other progress
-    if (++idle_retries_ > suspended_threads_.size() + 1) usleep(500);
+    // Every thread is blocked once this many retries pass without other progress.
+    // Sleep once, then ask them all again.
+    if (++idle_retries_ > suspended_threads_.size() + 1) {
+        idle_retries_ = 0;
+        usleep(500);
+        idle_ns_ += (steady_clock::now() - now).count();
+    }
     return true;
 }
 

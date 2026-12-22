@@ -20,15 +20,24 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++20 -fPIC"
-                arguments "-DANDROID_STL=c++_shared"
+                arguments "-DANDROID_STL=c++_shared",
+                    // Without this the debug APK gets unoptimized native code, many times slower
+                    "-DCMAKE_BUILD_TYPE=Release"
             }
         }
     }
 
     buildTypes {
+        debug {
+            debuggable false // a debuggable app runs with slow JNI checks
+        }
         release {
             minifyEnabled false
         }
+    }
+
+    lint {
+        checkReleaseBuilds false // also runs for non-debuggable builds
     }
 
     externalNativeBuild {

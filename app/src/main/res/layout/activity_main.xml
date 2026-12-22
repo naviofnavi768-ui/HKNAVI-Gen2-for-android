@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The buttons sit beside the navigation screen, never over it. A side column also
-     leaves an area close to the screen's own 800x480 shape on wide phones. -->
+     leaves an area close to the screen's own 800x480 shape on wide phones.
+     MainActivity.applyOrientation() moves them below the screen in portrait. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="horizontal"
@@ -44,6 +46,14 @@
             android:layout_weight="1"
             android:text="내비메뉴"
             android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_rotate"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:text="회전:자동"
+            android:textSize="13sp" />
 
         <Button
             android:id="@+id/btn_log"

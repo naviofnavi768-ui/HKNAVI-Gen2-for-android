@@ -25,7 +25,11 @@ public:
     void run(uint32_t entry_point, uint32_t stack_ptr);
     void stop();
 
-    uint8_t* getMemPtr(uint32_t vaddr) const;
+    uint8_t* getMemPtr(uint32_t vaddr) const {
+        // Every region is one block of host memory, so the pointer is good for the whole region
+        uint8_t* page = (*page_table_)[vaddr >> 12];
+        return page ? page + (vaddr & 0xFFF) : nullptr;
+    }
     uint32_t read32(uint32_t vaddr) const;
     uint16_t read16(uint32_t vaddr) const;
     void write32(uint32_t vaddr, uint32_t val);
@@ -64,8 +68,15 @@ private:
     std::vector<MemRegion> regions_;
     MemRegion* findRegion(uint32_t vaddr) const;
 
-    struct SvcEntry { ApiFunction handler; const char* name; };
+    struct SvcEntry { ApiFunction handler; const char* name; uint32_t calls = 0; uint64_t ns = 0; };
     std::unordered_map<uint32_t, SvcEntry> svc_handlers_;
+    std::vector<SvcEntry*> svc_table_; // the numbers below kSvcTable, which nearly all calls use
+    static constexpr uint32_t kSvcTable = 4096;
+
+    // Where the time goes, logged every few seconds
+    uint64_t idle_ns_ = 0;
+    std::chrono::steady_clock::time_point stats_start_{};
+    void logStats();
 
     std::unique_ptr<Dynarmic::A32::Jit> jit_;
     class Callbacks;

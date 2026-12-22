@@ -3,6 +3,7 @@
 #include "vfs.h"
 #include "gps_bridge.h"
 #include "pvrtc.h"
+#include "guest_math.h"
 #include "guest_native.h"
 #include <dlfcn.h>
 #include <EGL/egl.h>
@@ -31,6 +32,7 @@
 #define GU8(addr)  (*GPTR(addr))
 
 static constexpr uint32_t kMsgQueueHandle = 0x5000;
+static constexpr uint32_t kSensorSocket = 0x5100;
 
 // FILE* handle table: guest can't hold host FILE* pointers
 static std::unordered_map<uint32_t, FILE*> g_file_handles;
@@ -136,6 +138,7 @@ void WinCEApi::registerAll() {
     loader_.registerNative("coredll.dll", "qsort", k_guest_qsort);
     loader_.registerNative("coredll.dll", "setjmp", k_guest_setjmp);
     loader_.registerNative("coredll.dll", "longjmp", k_guest_longjmp);
+    for (auto& f : k_guest_math) loader_.registerNative("coredll.dll", f.name, f.code);
 
     emu_.setThreadExitHandler([this](uint32_t tid) {
         setSignaled(tid); // a thread's id is also its handle
@@ -890,12 +893,13 @@ void WinCEApi::registerMisc() {
 
     L.registerApi("ws2.dll", "WSAStartup", [this](uint32_t* a, int n) -> uint32_t { return 0; });
     L.registerApi("ws2.dll", "WSACleanup", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("ws2.dll", "socket", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    // The only network traffic is the sensor unit's position packets on UDP port 29000
+    L.registerApi("ws2.dll", "socket", [this](uint32_t* a, int n) -> uint32_t { return a[1] == 2 /*SOCK_DGRAM*/ ? kSensorSocket : 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "closesocket", [this](uint32_t* a, int n) -> uint32_t { return 0; });
     L.registerApi("ws2.dll", "connect", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "send", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "recv", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
-    L.registerApi("ws2.dll", "bind", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
+    L.registerApi("ws2.dll", "bind", [this](uint32_t* a, int n) -> uint32_t { return a[0] == kSensorSocket ? 0 : 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "listen", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "accept", [this](uint32_t* a, int n) -> uint32_t { return 0xFFFFFFFF; });
     L.registerApi("ws2.dll", "select", [this](uint32_t* a, int n) -> uint32_t { return 0; });
@@ -1381,25 +1385,11 @@ void WinCEApi::registerMisc() {
         a[1] = out.u.hi;
         return out.u.lo;
     });
-    L.registerApi("coredll.dll", "sqrt", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } in, out;
-        in.u.lo = a[0]; in.u.hi = a[1];
-        out.d = ::sqrt(in.d);
-        a[1] = out.u.hi;
-        return out.u.lo;
-    });
     L.registerApi("coredll.dll", "pow", [this](uint32_t* a, int n) -> uint32_t {
         union { struct { uint32_t lo, hi; } u; double d; } b, e, out;
         b.u.lo = a[0]; b.u.hi = a[1];
         e.u.lo = a[2]; e.u.hi = a[3];
         out.d = ::pow(b.d, e.d);
-        a[1] = out.u.hi;
-        return out.u.lo;
-    });
-    L.registerApi("coredll.dll", "fabs", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } in, out;
-        in.u.lo = a[0]; in.u.hi = a[1];
-        out.d = ::fabs(in.d);
         a[1] = out.u.hi;
         return out.u.lo;
     });
@@ -1411,155 +1401,9 @@ void WinCEApi::registerMisc() {
         return out.u.lo;
     });
 
-    // --- ARM soft-float single precision helpers ---
-    // __adds: float + float, args/return in R0
-    L.registerApi("coredll.dll", "__adds", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y, r;
-        x.u = a[0]; y.u = a[1];
-        r.f = x.f + y.f;
-        return r.u;
-    });
-    L.registerApi("coredll.dll", "__subs", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y, r;
-        x.u = a[0]; y.u = a[1];
-        r.f = x.f - y.f;
-        return r.u;
-    });
-    L.registerApi("coredll.dll", "__muls", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y, r;
-        x.u = a[0]; y.u = a[1];
-        r.f = x.f * y.f;
-        return r.u;
-    });
-    L.registerApi("coredll.dll", "__divs", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y, r;
-        x.u = a[0]; y.u = a[1];
-        r.f = (y.f != 0.0f) ? x.f / y.f : 0.0f;
-        return r.u;
-    });
-    L.registerApi("coredll.dll", "__negs", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, r;
-        x.u = a[0];
-        r.f = -x.f;
-        return r.u;
-    });
-    // float comparisons: return 0 (false) or 1 (true)
-    L.registerApi("coredll.dll", "__eqs", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y;
-        x.u = a[0]; y.u = a[1];
-        return x.f == y.f ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__nes", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y;
-        x.u = a[0]; y.u = a[1];
-        return x.f != y.f ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__lts", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y;
-        x.u = a[0]; y.u = a[1];
-        return x.f < y.f ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__les", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y;
-        x.u = a[0]; y.u = a[1];
-        return x.f <= y.f ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__gts", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y;
-        x.u = a[0]; y.u = a[1];
-        return x.f > y.f ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__ges", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x, y;
-        x.u = a[0]; y.u = a[1];
-        return x.f >= y.f ? 1 : 0;
-    });
-    // float <-> int conversions
-    L.registerApi("coredll.dll", "__stoi", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x;
-        x.u = a[0];
-        return (uint32_t)(int32_t)x.f;
-    });
-    L.registerApi("coredll.dll", "__stou", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } x;
-        x.u = a[0];
-        return (uint32_t)x.f;
-    });
-    L.registerApi("coredll.dll", "__itos", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } r;
-        r.f = (float)(int32_t)a[0];
-        return r.u;
-    });
-    L.registerApi("coredll.dll", "__utos", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } r;
-        r.f = (float)a[0];
-        return r.u;
-    });
-    // float <-> double conversions
-    L.registerApi("coredll.dll", "__stod", [this](uint32_t* a, int n) -> uint32_t {
-        union { uint32_t u; float f; } in;
-        union { struct { uint32_t lo, hi; } u; double d; } out;
-        in.u = a[0];
-        out.d = (double)in.f;
-        a[1] = out.u.hi;
-        return out.u.lo;
-    });
-    L.registerApi("coredll.dll", "__dtos", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } in;
-        union { uint32_t u; float f; } out;
-        in.u.lo = a[0]; in.u.hi = a[1];
-        out.f = (float)in.d;
-        return out.u;
-    });
-
-    // --- ARM soft-float double precision helpers ---
-    L.registerApi("coredll.dll", "__negd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } in, out;
-        in.u.lo = a[0]; in.u.hi = a[1];
-        out.d = -in.d;
-        a[1] = out.u.hi;
-        return out.u.lo;
-    });
-    // double comparisons
-    L.registerApi("coredll.dll", "__ged", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y;
-        x.u.lo = a[0]; x.u.hi = a[1];
-        y.u.lo = a[2]; y.u.hi = a[3];
-        return x.d >= y.d ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__led", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y;
-        x.u.lo = a[0]; x.u.hi = a[1];
-        y.u.lo = a[2]; y.u.hi = a[3];
-        return x.d <= y.d ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__ltd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y;
-        x.u.lo = a[0]; x.u.hi = a[1];
-        y.u.lo = a[2]; y.u.hi = a[3];
-        return x.d < y.d ? 1 : 0;
-    });
-    // double <-> unsigned int
-    L.registerApi("coredll.dll", "__dtou", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } in;
-        in.u.lo = a[0]; in.u.hi = a[1];
-        return (uint32_t)in.d;
-    });
-    L.registerApi("coredll.dll", "__utod", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } out;
-        out.d = (double)a[0];
-        a[1] = out.u.hi;
-        return out.u.lo;
-    });
+    // Soft-float arithmetic and 32-bit division are guest code, see guest_math.h
 
     // --- ARM runtime division helpers ---
-    L.registerApi("coredll.dll", "__rt_udiv", [this](uint32_t* a, int n) -> uint32_t {
-        // R0 = divisor, R1 = dividend; returns quotient in R0, remainder in R1
-        uint32_t divisor = a[0], dividend = a[1];
-        if (divisor == 0) { a[1] = 0; return 0; }
-        a[1] = dividend % divisor;
-        return dividend / divisor;
-    });
     L.registerApi("coredll.dll", "__rt_sdiv64by64", [this](uint32_t* a, int n) -> uint32_t {
         // 64-bit signed division: R0:R1 / R2:R3 → R0:R1
         int64_t dividend = (int64_t)(((uint64_t)a[1] << 32) | a[0]);
@@ -1619,64 +1463,6 @@ void WinCEApi::registerMisc() {
     });
     L.registerApi("coredll.dll", "CloseMsgQueue", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
-    });
-    // --- Double precision arithmetic (missing from first batch) ---
-    L.registerApi("coredll.dll", "__addd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        r.d = x.d + y.d;
-        a[1] = r.u.hi; return r.u.lo;
-    });
-    L.registerApi("coredll.dll", "__subd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        r.d = x.d - y.d;
-        a[1] = r.u.hi; return r.u.lo;
-    });
-    L.registerApi("coredll.dll", "__muld", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        r.d = x.d * y.d;
-        a[1] = r.u.hi; return r.u.lo;
-    });
-    L.registerApi("coredll.dll", "__divd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y, r;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        r.d = (y.d != 0.0) ? x.d / y.d : 0.0;
-        a[1] = r.u.hi; return r.u.lo;
-    });
-    L.registerApi("coredll.dll", "__gtd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        return x.d > y.d ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__eqd", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        return x.d == y.d ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__ned", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } x, y;
-        x.u.lo = a[0]; x.u.hi = a[1]; y.u.lo = a[2]; y.u.hi = a[3];
-        return x.d != y.d ? 1 : 0;
-    });
-    L.registerApi("coredll.dll", "__dtoi", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } in;
-        in.u.lo = a[0]; in.u.hi = a[1];
-        return (uint32_t)(int32_t)in.d;
-    });
-    L.registerApi("coredll.dll", "__itod", [this](uint32_t* a, int n) -> uint32_t {
-        union { struct { uint32_t lo, hi; } u; double d; } out;
-        out.d = (double)(int32_t)a[0];
-        a[1] = out.u.hi; return out.u.lo;
-    });
-
-    // --- ARM runtime signed division ---
-    L.registerApi("coredll.dll", "__rt_sdiv", [this](uint32_t* a, int n) -> uint32_t {
-        int32_t divisor = (int32_t)a[0], dividend = (int32_t)a[1];
-        if (divisor == 0) { a[1] = 0; return 0; }
-        a[1] = (uint32_t)(dividend % divisor);
-        return (uint32_t)(dividend / divisor);
     });
 
     // --- Math ---
@@ -1816,7 +1602,10 @@ void WinCEApi::registerMisc() {
     L.registerApi("WS2.dll", "WSAGetLastError", [this](uint32_t* a, int n) -> uint32_t { return 0; });
     L.registerApi("WS2.dll", "sendto", [this](uint32_t* a, int n) -> uint32_t { return -1; });
     L.registerApi("WS2.dll", "recvfrom", [this](uint32_t* a, int n) -> uint32_t {
-        emu_.waitBlock(100); // no network, but the caller expects this to block
+        if (a[0] == kSensorSocket) {
+            if (uint32_t size = gps_.sensorPacket(GPTR(a[1]), a[2])) { emu_.waitDone(); return size; }
+        }
+        emu_.waitBlock(DynarmicEmu::kInfinite);
         return -1;
     });
 
@@ -1970,7 +1759,7 @@ namespace gl1 {
     static EGLSurface surf = EGL_NO_SURFACE;
     static bool ctx_ready = false;
     static std::mutex px_mutex;
-    static std::vector<uint8_t> px_buf;
+    static std::vector<uint8_t> px_buf; // bottom row first
     static std::atomic<bool> frame_ready{false};
     static int fb_w = 800, fb_h = 480;
     static std::atomic<int> draw_count{0};
@@ -2066,27 +1855,18 @@ namespace gl1 {
         if (!ctx_ready) return;
         static std::vector<uint8_t> raw(fb_w * fb_h * 4);
         glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, raw.data());
-        const size_t stride = fb_w * 4;
-        static int rc = 0;
-        if (++rc <= 5 || rc % 100 == 0) {
-            size_t lit = 0;
-            for (size_t i = 0; i < raw.size(); i += 4) lit += (raw[i] | raw[i + 1] | raw[i + 2]) != 0;
-            LOGI("GL: frame #%d non-black pixels: %zu/%d", rc, lit, fb_w * fb_h);
-        }
         std::lock_guard<std::mutex> lk(px_mutex);
-        // glReadPixels is bottom-up; the display texture is top-down
-        for (int y = 0; y < fb_h; y++)
-            memcpy(&px_buf[y * stride], &raw[(fb_h - 1 - y) * stride], stride);
+        px_buf.swap(raw);
         frame_ready.store(true, std::memory_order_release);
     }
 }
 
 // Next picture to show, or null if nothing changed: the UI over the OpenGL picture
-uint8_t* WinCEApi::getFrame(int* w, int* h) {
+uint8_t* WinCEApi::getFrame(int* w, int* h, bool force) {
     static bool has_gl = false;
     const bool gl_new = gl1::frame_ready.exchange(false, std::memory_order_acquire);
     has_gl |= gl_new;
-    if (!gdi_ || !(gdi_->takeDirty() | gl_new)) return nullptr;
+    if (!gdi_ || !(gdi_->takeDirty() | gl_new | force)) return nullptr;
     frame_.resize(Gdi::kW * Gdi::kH * 4);
     std::lock_guard<std::mutex> lk(gl1::px_mutex);
     gdi_->compose(has_gl ? gl1::px_buf.data() : nullptr, frame_.data());
