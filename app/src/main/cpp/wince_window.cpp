@@ -11,8 +11,8 @@
 #define GPTR(addr) (emu_.getMemPtr((uint32_t)(addr)))
 
 static constexpr uint32_t kScreenW = 800, kScreenH = 480;
-static constexpr uint32_t kFakeDc = 0xDC01;
 static constexpr uint32_t WS_CHILD_ = 0x40000000, WS_VISIBLE_ = 0x10000000, WS_DISABLED_ = 0x08000000;
+static constexpr uint32_t kHeadUnit = 0xF0C0; // window of the car's main program, see headUnitReceive
 static constexpr uint32_t kCallOutSvc = 0xF00000, kCallOutDone = 0xF00001; // see guest_native.c
 
 using Clock = std::chrono::steady_clock;
@@ -110,13 +110,20 @@ void WinCEApi::setWindowPos(uint32_t hwnd, int32_t x, int32_t y, int32_t w, int3
     if (sized) { win->dirty = true; callWindow(hwnd, WM_SIZE, 0, packPoint(w, h)); }
 }
 
+// Take a window that is about to disappear off the screen
+void WinCEApi::eraseWindow(uint32_t hwnd) {
+    int32_t x, y;
+    for (const GdiRect& r : windowRegion(hwnd, x, y)) gdi_->clearScreen(r);
+}
+
 void WinCEApi::showWindow(uint32_t hwnd, bool show) {
     Window* w = window(hwnd);
     if (!w || !!(w->style & WS_VISIBLE_) == show) return;
+    if (!show) eraseWindow(hwnd);
     w->style ^= WS_VISIBLE_;
     callWindow(hwnd, 0x0018 /*WM_SHOWWINDOW*/, show, 0);
-    if (!show) return;
     invalidate(0);
+    if (!show) return;
     if (!w->parent && !active_hwnd_) {
         active_hwnd_ = hwnd;
         callWindow(hwnd, 0x0006 /*WM_ACTIVATE*/, 1, 0);
@@ -139,11 +146,64 @@ uint32_t WinCEApi::hitTest(int32_t x, int32_t y) {
     }
 }
 
+// --- Head unit ---
+// The program runs behind the car's main program and stays hidden until that tells it to come up.
+// They exchange WM_COPYDATA messages: device, number of bytes after this one, function, data...
+
+void WinCEApi::headUnitSend(std::vector<uint8_t> bytes) {
+    std::lock_guard<std::mutex> lock(msg_mutex_);
+    head_unit_out_.push_back(std::move(bytes));
+}
+
+// A message from the program. Its reply is sent later, as the car does.
+uint32_t WinCEApi::headUnitReceive(uint32_t msg, uint32_t copydata) {
+    if (msg != 0x004A /*WM_COPYDATA*/ || !copydata) return 0;
+    const auto* cds = (const uint32_t*)GPTR(copydata); // dwData, cbData, lpData
+    if (!cds[2] || cds[1] < 3) return TRUE_VAL;
+    const uint8_t* p = GPTR(cds[2]);
+    const uint32_t n = std::min(cds[1], 16u);
+    std::string hex;
+    char b[4];
+    for (uint32_t i = 0; i < n; i++) { snprintf(b, sizeof b, "%02X ", p[i]); hex += b; }
+    static std::unordered_map<std::string, int> seen;
+    if (++seen[hex] <= 3) LOGI("Head unit <- %s(%u bytes)", hex.c_str(), cds[1]);
+    if (p[0] == 0xD0 && p[2] == 0xC2) headUnitSend({0xD0, 2, 0xD2, volume_}); // get volume
+    if (p[0] == 0xD0 && p[2] == 0xC1 && n > 3) { // set volume
+        volume_ = p[3];
+        headUnitSend({0xD0, 2, 0xD1, volume_});
+    }
+    return TRUE_VAL;
+}
+
+// Turn pending head unit messages into window messages
+void WinCEApi::headUnitDeliver() {
+    uint32_t target = 0;
+    for (auto& [h, w] : windows_) if (w.title == "IDC_SHOT_MAP") target = h;
+    if (!target) return;
+    if (!head_unit_started_) {
+        head_unit_started_ = true;
+        headUnitSend({0xE0, 2, 0x1B, 2}); // show the navigation screen
+    }
+    std::lock_guard<std::mutex> lock(msg_mutex_);
+    for (auto& m : head_unit_out_) {
+        // The receiver copies the data while handling the message, so old blocks can be reused
+        static constexpr uint32_t kSlots = 32, kSlotSize = 32;
+        if (!head_unit_mem_) head_unit_mem_ = emu_.guestAlloc(kSlots * kSlotSize);
+        const uint32_t at = head_unit_mem_ + head_unit_slot_++ % kSlots * kSlotSize;
+        auto* cds = (uint32_t*)GPTR(at);
+        cds[0] = 0; cds[1] = (uint32_t)m.size(); cds[2] = at + 12;
+        memcpy(cds + 3, m.data(), std::min<size_t>(m.size(), kSlotSize - 12));
+        LOGI("Head unit -> %02X %02X %02X %02X", m[0], m[1], m[2], m[3]);
+        msg_queue_.push_back({target, 0x004A, 0, at});
+    }
+    head_unit_out_.clear();
+}
+
 void WinCEApi::postTouch(int action, float x, float y) {
     std::lock_guard<std::mutex> lock(msg_mutex_);
     // A drag only needs its latest position
     if (action == 2 && !touches_.empty() && touches_.back().action == 2) touches_.pop_back();
-    touches_.push_back({action, (int32_t)x, (int32_t)y});
+    touches_.push_back({action, (int32_t)x, (int32_t)y, tickMs()});
 }
 
 void WinCEApi::translateTouches() {
@@ -154,6 +214,10 @@ void WinCEApi::translateTouches() {
     }
     for (auto& t : touches) {
         if (t.action < 0 || t.action > 3) continue;
+        // Ignore taps made while the program was busy loading, but never lose the end of a touch
+        if (tickMs() - t.time > 1500 && (t.action == 0 || !touch_down_)) { touch_down_ = false; continue; }
+        if (t.action != 0 && !touch_down_) continue;
+        touch_down_ = t.action == 0 || t.action == 2;
         if (t.action == 0) touch_hwnd_ = hitTest(t.x, t.y);
         const uint32_t target = capture_hwnd_ ? capture_hwnd_ : touch_hwnd_;
         int32_t ox, oy;
@@ -178,7 +242,7 @@ bool WinCEApi::nextMessage(uint32_t* msg, uint32_t hwnd, uint32_t min, uint32_t 
         msg[4] = tickMs(); msg[5] = 0; msg[6] = 0;
         return true;
     };
-    if (tid == DynarmicEmu::kMainThread) translateTouches();
+    if (tid == DynarmicEmu::kMainThread) { headUnitDeliver(); translateTouches(); }
     {
         std::lock_guard<std::mutex> lock(msg_mutex_);
         for (auto it = msg_queue_.begin(); it != msg_queue_.end(); ++it) {
@@ -298,6 +362,7 @@ void WinCEApi::registerWindow() {
         for (uint32_t h : doomed) callWindow(h, WM_DESTROY, 0, 0);
         out_then_ = [this, doomed](uint32_t) -> uint32_t {
             for (uint32_t h : doomed) {
+                eraseWindow(h);
                 windows_.erase(h);
                 for (uint32_t* p : {&main_hwnd_, &focus_hwnd_, &active_hwnd_, &capture_hwnd_, &touch_hwnd_})
                     if (*p == h) *p = 0;
@@ -305,6 +370,7 @@ void WinCEApi::registerWindow() {
                 timers_.erase(std::remove_if(timers_.begin(), timers_.end(),
                                              [h](const WinTimer& t) { return t.hwnd == h; }), timers_.end());
             }
+            invalidate(0);
             return TRUE_VAL;
         };
         return TRUE_VAL;
@@ -447,7 +513,7 @@ void WinCEApi::registerWindow() {
         const std::string title = a[1] ? readName(GPTR(a[1])) : "";
         for (auto& [h, w] : windows_)
             if (!w.parent && (!a[0] || w.cls == cls) && (!a[1] || w.title == title)) return h;
-        return 0;
+        return a[0] && cls == "UcomH" ? kHeadUnit : 0;
     });
     L.registerApi("coredll.dll", "GetClassNameW", [this](uint32_t* a, int) -> uint32_t {
         Window* w = window(a[0]);
@@ -494,25 +560,6 @@ void WinCEApi::registerWindow() {
         return TRUE_VAL;
     });
 
-    // --- Painting ---
-
-    auto dc = [](uint32_t*, int) -> uint32_t { return kFakeDc; };
-    L.registerApi("coredll.dll", "GetDC", dc);
-    L.registerApi("coredll.dll", "GetWindowDC", dc);
-    // PAINTSTRUCT: hdc, fErase, rcPaint, fRestore, fIncUpdate, rgbReserved[32]
-    L.registerApi("coredll.dll", "BeginPaint", [this](uint32_t* a, int) -> uint32_t {
-        Window* w = window(a[0]);
-        if (w) w->dirty = false;
-        if (a[1]) {
-            auto* ps = (uint32_t*)GPTR(a[1]);
-            memset(ps, 0, 64);
-            ps[0] = kFakeDc;
-            ps[4] = w ? w->w : kScreenW;
-            ps[5] = w ? w->h : kScreenH;
-        }
-        return kFakeDc;
-    });
-
     // --- Messages ---
 
     // MSG: hwnd, message, wParam, lParam, time, pt.x, pt.y
@@ -553,6 +600,7 @@ void WinCEApi::registerWindow() {
     });
 
     registerCallOut("SendMessageW", [this, lastResult](uint32_t* a) -> uint32_t {
+        if (a[0] == kHeadUnit) return headUnitReceive(a[1], a[3]);
         callWindow(a[0], a[1], a[2], a[3]);
         out_then_ = lastResult;
         return 0;

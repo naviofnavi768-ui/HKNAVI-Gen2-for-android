@@ -207,6 +207,9 @@ JNIEXPORT void JNICALL
 Java_com_euavn_naviemu_NaviEngine_nativeButtonEvent(JNIEnv* env, jobject thiz,
     jint buttonId) {
     LOGI("Button: id=0x%X", buttonId);
+    // Hard keys of the head unit: current position, destination, menu
+    const uint8_t key = buttonId == 0x10015 ? 0x1F : buttonId == 0x10016 ? 0x38 : buttonId == 0x10017 ? 0x1E : 0;
+    if (g_api && key) g_api->headUnitSend({0x60, 2, key, 1});
 }
 
 JNIEXPORT void JNICALL
@@ -233,7 +236,7 @@ Java_com_euavn_naviemu_NaviEngine_nativeGLRender(JNIEnv* env, jobject thiz) {
         g_gl->setSurfaceSize(g_surface_w, g_surface_h);
         g_gl->beginFrame();
         int fw = 0, fh = 0;
-        auto* buf = g_api->getGLFrame(&fw, &fh);
+        auto* buf = g_api->getFrame(&fw, &fh);
         g_gl->renderFramebuffer(buf, fw, fh);
         g_gl->endFrame();
     }

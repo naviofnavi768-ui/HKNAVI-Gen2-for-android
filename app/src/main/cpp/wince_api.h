@@ -1,5 +1,6 @@
 #pragma once
 #include "pe_loader.h"
+#include "wince_gdi.h"
 #include <string>
 #include <cstdio>
 #include <functional>
@@ -60,12 +61,14 @@ class WinCEApi {
 public:
     WinCEApi(PELoader& loader, VirtualFS& vfs, GpsBridge& gps, DynarmicEmu& emu);
     void registerAll();
-    uint8_t* getGLFrame(int* w, int* h);
+    uint8_t* getFrame(int* w, int* h);
 
     DynarmicEmu& emu() { return emu_; }
 
     // Called from the UI thread with 800x480 screen coordinates and a MotionEvent action
     void postTouch(int action, float x, float y);
+    // Queue a message from the car's main program: device, length, function, data. At least 4 bytes.
+    void headUnitSend(std::vector<uint8_t> bytes);
 
 private:
     void registerKernel();
@@ -100,10 +103,14 @@ private:
     uint32_t main_hwnd_ = 0, focus_hwnd_ = 0, active_hwnd_ = 0, capture_hwnd_ = 0, touch_hwnd_ = 0;
     uint32_t next_z_ = 0, next_timer_ = 0;
     Window* window(uint32_t hwnd);
+    std::unique_ptr<Gdi> gdi_;
+    std::vector<uint8_t> frame_;
+    std::vector<GdiRect> windowRegion(uint32_t hwnd, int32_t& ox, int32_t& oy);
     void windowOrigin(uint32_t hwnd, int32_t& x, int32_t& y);
     bool windowShown(uint32_t hwnd);
     void invalidate(uint32_t hwnd); // 0: all windows
     void setWindowPos(uint32_t hwnd, int32_t x, int32_t y, int32_t w, int32_t h);
+    void eraseWindow(uint32_t hwnd);
     void showWindow(uint32_t hwnd, bool show);
     uint32_t hitTest(int32_t x, int32_t y);
     void translateTouches();
@@ -125,8 +132,17 @@ private:
     std::mutex msg_mutex_;
     std::vector<WinMsg> msg_queue_;
     std::atomic<bool> quit_posted_{false};
-    struct Touch { int action; int32_t x, y; };
+    struct Touch { int action; int32_t x, y; uint32_t time; };
+    bool touch_down_ = false;
     std::vector<Touch> touches_;
+
+    // Head unit messages waiting to be delivered (guarded by msg_mutex_)
+    std::vector<std::vector<uint8_t>> head_unit_out_;
+    bool head_unit_started_ = false;
+    uint32_t head_unit_mem_ = 0, head_unit_slot_ = 0;
+    uint8_t volume_ = 10;
+    uint32_t headUnitReceive(uint32_t msg, uint32_t copydata);
+    void headUnitDeliver();
 
     // Timers
     std::mutex timer_mutex_;

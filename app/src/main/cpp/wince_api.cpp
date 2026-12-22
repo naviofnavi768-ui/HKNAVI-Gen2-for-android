@@ -542,38 +542,6 @@ void WinCEApi::registerFile() {
     });
 }
 
-void WinCEApi::registerGdi() {
-    auto& L = loader_;
-
-    L.registerApi("coredll.dll", "ReleaseDC", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "CreateCompatibleDC", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "DeleteDC", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "BitBlt", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "SelectObject", [this](uint32_t* a, int n) -> uint32_t {
-        return a[1];
-    });
-
-    L.registerApi("coredll.dll", "GetSystemMetrics", [this](uint32_t* a, int n) -> uint32_t {
-        switch (a[0]) {
-            case 0: return 800;  // SM_CXSCREEN
-            case 1: return 480;  // SM_CYSCREEN
-            default: return 0;
-        }
-    });
-}
-
 void WinCEApi::registerTimers() {
     auto& L = loader_;
 
@@ -811,148 +779,6 @@ void WinCEApi::registerMisc() {
 
     // --- GDI APIs ---
 
-    L.registerApi("coredll.dll", "CreateDCW", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "CreateCompatibleDC", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "DeleteDC", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "CreateCompatibleBitmap", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "CreateDIBSection", [this](uint32_t* a, int n) -> uint32_t {
-        // a[0]=hdc, a[1]=pbmi, a[2]=usage, a[3]=ppvBits, a[4]=hSection, a[5]=offset
-        uint32_t w = 800, h = 480;
-        if (a[1]) {
-            uint32_t* bmi = (uint32_t*)GPTR(a[1]);
-            w = bmi[1]; h = bmi[2];
-            if ((int32_t)h < 0) h = -(int32_t)h;
-        }
-        uint32_t sz = w * h * 4;
-        uint32_t bits_addr = emu_.guestAlloc(sz);
-        if (a[3]) *(uint32_t*)GPTR(a[3]) = bits_addr;
-        LOGI("CreateDIBSection %ux%u → bits=%08x", w, h, bits_addr);
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "SelectObject", [this](uint32_t* a, int n) -> uint32_t {
-        return a[1]; // return previous (fake)
-    });
-
-    L.registerApi("coredll.dll", "DeleteObject", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "GetStockObject", [this](uint32_t* a, int n) -> uint32_t {
-        return 0x80000000 | a[0]; // fake handle
-    });
-
-    L.registerApi("coredll.dll", "CreatePen", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "CreateSolidBrush", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "CreateFontIndirectW", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "SetBkMode", [this](uint32_t* a, int n) -> uint32_t {
-        return 1; // previous mode
-    });
-
-    L.registerApi("coredll.dll", "SetBkColor", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "SetTextColor", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "GetTextExtentExPointW", [this](uint32_t* a, int n) -> uint32_t {
-        // a[4]=lpSize (POINT: cx, cy)
-        if (a[4]) {
-            uint32_t* sz = (uint32_t*)GPTR(a[4]);
-            sz[0] = a[2] * 8; // cx rough estimate
-            sz[1] = 16;       // cy
-        }
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "GetObjectW", [this](uint32_t* a, int n) -> uint32_t {
-        if (a[2] && a[1] > 0) memset((void*)GPTR(a[2]), 0, a[1]);
-        return a[1];
-    });
-
-    L.registerApi("coredll.dll", "Rectangle", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "Ellipse", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "Polyline", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "Polygon", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "MoveToEx", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "LineTo", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "FillRect", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "DrawTextW", [this](uint32_t* a, int n) -> uint32_t {
-        return 16; // height
-    });
-
-    L.registerApi("coredll.dll", "ExtTextOutW", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "SetPixel", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "GetPixel", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "StretchBlt", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "AlphaBlend", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "TransparentImage", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "SetDIBitsToDevice", [this](uint32_t* a, int n) -> uint32_t {
-        return 1;
-    });
-
     L.registerApi("coredll.dll", "GetDeviceCaps", [this](uint32_t* a, int n) -> uint32_t {
         // Common device caps
         switch (a[1]) {
@@ -963,42 +789,6 @@ void WinCEApi::registerMisc() {
             case 90: return 96;   // LOGPIXELSY
             default: return 0;
         }
-    });
-
-    L.registerApi("coredll.dll", "SetStretchBltMode", [this](uint32_t* a, int n) -> uint32_t {
-        return 1;
-    });
-
-    L.registerApi("coredll.dll", "SetROP2", [this](uint32_t* a, int n) -> uint32_t {
-        return 1;
-    });
-
-    L.registerApi("coredll.dll", "GetClipBox", [this](uint32_t* a, int n) -> uint32_t {
-        if (a[1]) {
-            uint32_t* r = (uint32_t*)GPTR(a[1]);
-            r[0] = 0; r[1] = 0; r[2] = 800; r[3] = 480;
-        }
-        return 1; // SIMPLEREGION
-    });
-
-    L.registerApi("coredll.dll", "CreateRectRgnIndirect", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-
-    L.registerApi("coredll.dll", "SelectClipRgn", [this](uint32_t* a, int n) -> uint32_t {
-        return 1;
-    });
-
-    L.registerApi("coredll.dll", "SetViewportOrgEx", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "LoadImageW", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "LoadBitmapW", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
     });
 
     L.registerApi("coredll.dll", "LoadIconW", [this](uint32_t* a, int n) -> uint32_t {
@@ -1033,14 +823,6 @@ void WinCEApi::registerMisc() {
             r[1] += (int32_t)a[2]; r[3] += (int32_t)a[2];
         }
         return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "EndPaint", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "ReleaseDC", [this](uint32_t* a, int n) -> uint32_t {
-        return 1;
     });
 
     // --- String / Memory ---
@@ -2025,15 +1807,6 @@ void WinCEApi::registerMisc() {
         dst[3] = (r1[3] < r2[3]) ? r1[3] : r2[3];
         return (dst[0] < dst[2] && dst[1] < dst[3]) ? TRUE_VAL : 0;
     });
-    L.registerApi("coredll.dll", "GetTextMetricsW", [this](uint32_t* a, int n) -> uint32_t {
-        if (a[1]) {
-            uint32_t* tm = (uint32_t*)GPTR(a[1]);
-            memset(tm, 0, 56);
-            tm[0] = 16; // tmHeight
-            tm[4] = 8;  // tmAveCharWidth
-        }
-        return TRUE_VAL;
-    });
     L.registerApi("coredll.dll", "CheckRadioButton", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
     });
@@ -2308,13 +2081,18 @@ namespace gl1 {
     }
 }
 
-uint8_t* WinCEApi::getGLFrame(int* w, int* h) {
-    if (!gl1::frame_ready.load(std::memory_order_acquire)) return nullptr;
+// Next picture to show, or null if nothing changed: the UI over the OpenGL picture
+uint8_t* WinCEApi::getFrame(int* w, int* h) {
+    static bool has_gl = false;
+    const bool gl_new = gl1::frame_ready.exchange(false, std::memory_order_acquire);
+    has_gl |= gl_new;
+    if (!gdi_ || !(gdi_->takeDirty() | gl_new)) return nullptr;
+    frame_.resize(Gdi::kW * Gdi::kH * 4);
     std::lock_guard<std::mutex> lk(gl1::px_mutex);
-    *w = gl1::fb_w;
-    *h = gl1::fb_h;
-    gl1::frame_ready.store(false, std::memory_order_release);
-    return gl1::px_buf.data();
+    gdi_->compose(has_gl ? gl1::px_buf.data() : nullptr, frame_.data());
+    *w = Gdi::kW;
+    *h = Gdi::kH;
+    return frame_.data();
 }
 
 void WinCEApi::registerOpenGL() {
