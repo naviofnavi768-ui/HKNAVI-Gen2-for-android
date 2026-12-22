@@ -303,7 +303,7 @@ void DynarmicEmu::runSuspendedThreads() {
                 auto call = pending_calls_.front();
                 pending_calls_.erase(pending_calls_.begin());
                 executeGuestCall(call.func_addr, call.args[0], call.args[1],
-                                 call.args[2], call.args[3]);
+                                 call.args[2], call.args[3], call.stack_ptr);
             }
             if (yield_requested_) { yield_requested_ = false; break; }
             callbacks_->resetTicks();
