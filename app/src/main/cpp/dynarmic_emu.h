@@ -60,12 +60,20 @@ public:
     // Convert host pointer back to guest address (for pointers into emu memory)
     uint32_t hostToGuest(const void* host_ptr) const;
 
+    // Lowest address in [from, to) with `size` unused bytes, or 0
+    uint32_t findFree(uint32_t size, uint32_t from, uint32_t to) const;
+    // Make a file (size 0: up to its end) appear in guest memory. Returns the address, or 0.
+    uint32_t mapFile(int fd, uint32_t offset, uint32_t size, bool write);
+    bool unmapFile(uint32_t addr);
+
 private:
     struct MemRegion {
         uint32_t base, size;
         std::vector<uint8_t> data;
     };
     std::vector<MemRegion> regions_;
+    struct FileView { uint8_t* host; uint32_t size, skip; };
+    std::map<uint32_t, FileView> file_views_; // by page address
     MemRegion* findRegion(uint32_t vaddr) const;
 
     struct SvcEntry { ApiFunction handler; const char* name; uint32_t calls = 0; uint64_t ns = 0; };

@@ -61,6 +61,16 @@ void WinCEApi::registerText() {
     wide("_vsnwprintf", 2, true, 1);
     narrow("sprintf", 1, false, 0);
     narrow("vsprintf", 1, true, 0);
+    wide("_snwprintf", 2, false, 1);
+    narrow("_snprintf", 2, false, 1);
+    narrow("_vsnprintf", 2, true, 1);
+    narrow("sprintf_s", 2, false, 1);
+    L.registerApi("coredll.dll", "fprintf", [=, this](uint32_t* a, int) -> uint32_t {
+        FILE* f = hostFile(a[0]);
+        if (!f || !a[1]) return (uint32_t)-1;
+        const std::string s = guestfmt::format<char>((const char*)GPTR(a[1]), variadic(2), mem);
+        return (uint32_t)fwrite(s.data(), 1, s.size(), f);
+    });
 
     L.registerApi("coredll.dll", "NKDbgPrintfW", [=, this](uint32_t* a, int) -> uint32_t {
         static int logged = 0;

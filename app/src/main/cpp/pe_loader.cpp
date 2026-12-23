@@ -2,6 +2,7 @@
 #include "dynarmic_emu.h"
 #include "coredll_ordinals.h"
 #include <android/log.h>
+#include <dirent.h>
 #include <cstring>
 #include <fstream>
 #include <algorithm>
@@ -67,39 +68,85 @@ bool PELoader::load(const std::string& path, const std::string& name) {
     return true;
 }
 
-bool PELoader::loadDll(const std::string& path, const std::string& name) {
-    for (auto& m : modules_) {
-        std::string ml = m.name, nl = name;
-        std::transform(ml.begin(), ml.end(), ml.begin(), ::tolower);
-        std::transform(nl.begin(), nl.end(), nl.begin(), ::tolower);
-        if (ml == nl) return true;
+static std::string lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+    return s;
+}
+
+void PELoader::useRealDll(const std::string& name) { real_dlls_.push_back(lower(name)); }
+
+std::string PELoader::findDll(const std::string& name) const {
+    std::string file = lower(name.substr(name.find_last_of("\\/") + 1));
+    if (file.empty()) return "";
+    if (file.find('.') == std::string::npos) file += ".dll";
+    for (auto& dir : dll_dirs_) {
+        DIR* d = opendir(dir.c_str());
+        if (!d) continue;
+        std::string found;
+        while (dirent* e = readdir(d))
+            if (lower(e->d_name) == file) { found = dir + "/" + e->d_name; break; }
+        closedir(d);
+        if (!found.empty()) return found;
     }
+    return "";
+}
 
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        LOGI("DLL not found (will use API stubs): %s", name.c_str());
-        return false;
+uint32_t PELoader::loadDll(const std::string& name) {
+    const std::string file = lower(name.substr(name.find_last_of("\\/") + 1));
+    if (uint32_t base = getModuleBase(file)) return base;
+    // Files we have tried before, so that DLLs importing each other come to an end
+    if (!dll_tried_.insert(file).second) return 0;
+
+    const std::string path = findDll(file);
+    std::ifstream in(path, std::ios::binary);
+    if (path.empty() || !in) {
+        LOGW("DLL not found: %s", file.c_str());
+        return 0;
     }
-
-    size_t file_size = file.tellg();
-    file.seekg(0);
-    std::vector<uint8_t> file_data(file_size);
-    file.read((char*)file_data.data(), file_size);
-
+    const std::vector<uint8_t> data{std::istreambuf_iterator<char>(in), {}};
     LoadedModule mod;
-    mod.name = name;
+    mod.name = file;
     mod.is_dll = true;
-
-    if (!parseAndLoad(file_data.data(), file_size, mod)) {
-        return false;
-    }
-
-    uint32_t delta = mod.base_va - mod.image_base;
-    if (delta != 0) applyRelocations(mod, delta);
+    if (!parseAndLoad(data.data(), data.size(), mod)) return 0;
+    if (mod.base_va != mod.image_base) applyRelocations(mod, mod.base_va - mod.image_base);
+    modules_.push_back(mod); // before its imports, which may lead back here
     resolveImports(mod);
-    modules_.push_back(mod);
-    LOGI("Loaded DLL %s at VA=%08x", name.c_str(), mod.base_va);
-    return true;
+    if (mod.entry_point) dll_entries_.push_back({mod.base_va, entryAddress(mod)});
+    LOGI("Loaded DLL %s at %08X", path.c_str(), mod.base_va);
+    return mod.base_va;
+}
+
+uint32_t PELoader::getExport(uint32_t module_base, const std::string& name, uint32_t ordinal) const {
+    const LoadedModule* mod = nullptr;
+    for (auto& m : modules_) if (m.is_dll && m.base_va == module_base) mod = &m;
+    if (!mod) return 0;
+    const uint8_t* base = emu_.getMemPtr(mod->base_va);
+    auto* pe = (const PE_FILE_HEADER*)(base + ((const DOS_HEADER*)base)->e_lfanew);
+    auto* opt = (const PE_OPTIONAL_HEADER32*)(pe + 1);
+    auto* dir = (const DATA_DIRECTORY*)(opt + 1);
+    if (opt->NumberOfRvaAndSizes < 1 || !dir->VirtualAddress || dir->VirtualAddress + 40 > mod->size) return 0;
+    auto* e = (const uint32_t*)(base + dir->VirtualAddress); // IMAGE_EXPORT_DIRECTORY
+    const uint32_t count = e[5], names = e[6];
+    if (e[7] + (uint64_t)count * 4 > mod->size || e[8] + (uint64_t)names * 4 > mod->size ||
+        e[9] + (uint64_t)names * 2 > mod->size) return 0;
+    uint32_t index = ordinal - e[4];
+    if (!name.empty()) {
+        index = count;
+        for (uint32_t i = 0; i < names && index == count; i++) {
+            const uint32_t at = ((const uint32_t*)(base + e[8]))[i];
+            if (at < mod->size && name == (const char*)(base + at)) index = ((const uint16_t*)(base + e[9]))[i];
+        }
+    }
+    if (index >= count) return 0;
+    const uint32_t rva = ((const uint32_t*)(base + e[7]))[index];
+    // An address inside the export directory is the name of a function in another DLL
+    if (!rva || rva - dir->VirtualAddress < dir->Size) return 0;
+    return mod->base_va + rva;
+}
+
+const PELoader::LoadedModule* PELoader::exe() const {
+    for (auto& m : modules_) if (!m.is_dll) return &m;
+    return nullptr;
 }
 
 bool PELoader::parseAndLoad(const uint8_t* file_data, size_t file_size, LoadedModule& mod) {
@@ -127,8 +174,16 @@ bool PELoader::parseAndLoad(const uint8_t* file_data, size_t file_size, LoadedMo
     mod.size = opt->SizeOfImage;
     mod.entry_point = opt->AddressOfEntryPoint;
 
-    // Use the original ImageBase as the VA in emulator memory
+    // Use the original ImageBase as the VA in emulator memory, or another place if it is taken
     mod.base_va = mod.image_base;
+    if (mod.is_dll && emu_.findFree(mod.size, mod.image_base, mod.image_base + mod.size + 0xFFFF) != mod.image_base) {
+        mod.base_va = emu_.findFree(mod.size, 0x10000000, 0x50000000);
+        auto* dirs = (const DATA_DIRECTORY*)(opt + 1);
+        if (!mod.base_va || opt->NumberOfRvaAndSizes < 6 || !dirs[5].VirtualAddress) {
+            LOGE("%s cannot be moved from %08X", mod.name.c_str(), mod.image_base);
+            return false;
+        }
+    }
 
     LOGI("PE ImageBase=0x%08X, SizeOfImage=0x%X, EntryPoint=0x%X",
          mod.image_base, mod.size, mod.entry_point);
@@ -180,6 +235,10 @@ bool PELoader::resolveImports(LoadedModule& mod) {
     while (imp->Name != 0) {
         const char* dll_name = (const char*)(base + imp->Name);
         LOGI("  Import DLL: %s", dll_name);
+        // Use the file for the DLLs asked for, and for what they need that we have nothing of
+        const std::string dll_key = lower(dll_name);
+        const bool wanted = std::find(real_dlls_.begin(), real_dlls_.end(), dll_key) != real_dlls_.end();
+        const uint32_t real = wanted || (mod.is_dll && !api_handlers_.count(dll_key)) ? loadDll(dll_name) : 0;
 
         uint32_t* thunk = (uint32_t*)(base + imp->FirstThunk);
         uint32_t* orig = imp->OriginalFirstThunk ?
@@ -205,13 +264,16 @@ bool PELoader::resolveImports(LoadedModule& mod) {
 
             uint32_t addr = 0;
             if (func_name) {
-                addr = resolveApiAddress(dll_name, func_name);
+                if (real && !api_thunks_.count(dll_key + "!" + func_name)) addr = getExport(real, func_name, 0);
+                if (!addr) addr = resolveApiAddress(dll_name, func_name);
                 if (addr == 0) {
                     LOGW("  UNRESOLVED: %s!%s", dll_name, func_name);
                     unresolved++;
                 } else {
                     resolved++;
                 }
+            } else if (real && (addr = getExport(real, "", ordinal))) {
+                resolved++;
             } else {
                 LOGW("  UNRESOLVED ordinal: %s!#%u", dll_name, ordinal);
                 unresolved++;
@@ -480,10 +542,9 @@ const std::unordered_map<uint32_t, std::string>& PELoader::ordinalNames(const st
     return out;
 }
 
-uint32_t PELoader::getEntryPoint() const {
-    if (modules_.empty()) return 0;
-    auto& mod = modules_[0];
+uint32_t PELoader::entryAddress(const LoadedModule& mod) const {
     uint32_t ep_va = mod.base_va + mod.entry_point;
+    if (ep_va & 1) return ep_va;
     // Check if entry point code looks like ARM or Thumb
     uint8_t* ep = emu_.getMemPtr(ep_va);
     if (!ep) return ep_va | 1; // default Thumb
@@ -491,15 +552,9 @@ uint32_t PELoader::getEntryPoint() const {
     return ep_va | (arm_mode ? 0 : 1);
 }
 
-uint32_t PELoader::getImageBase() const {
-    if (modules_.empty()) return 0;
-    return modules_[0].base_va;
-}
-
-uint32_t PELoader::getImageSize() const {
-    if (modules_.empty()) return 0;
-    return modules_[0].size;
-}
+uint32_t PELoader::getEntryPoint() const { return exe() ? entryAddress(*exe()) : 0; }
+uint32_t PELoader::getImageBase() const { return exe() ? exe()->base_va : 0; }
+uint32_t PELoader::getImageSize() const { return exe() ? exe()->size : 0; }
 
 uint32_t PELoader::getModuleBase(const std::string& name) const {
     std::string nl = name;

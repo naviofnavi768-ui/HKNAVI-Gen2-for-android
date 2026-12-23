@@ -157,6 +157,8 @@ void WinCEApi::registerAll() {
     registerMisc();
     registerOpenGL();
     registerText();
+    registerSearch();
+    registerCrt();
 }
 
 void WinCEApi::registerKernel() {
@@ -257,6 +259,11 @@ void WinCEApi::registerKernel() {
             ::close((int)(a[0] - 0x3000));
             return TRUE_VAL;
         }
+        if (auto map = file_maps_.find(a[0]); map != file_maps_.end()) {
+            ::close(map->second.fd);
+            file_maps_.erase(map);
+            return TRUE_VAL;
+        }
         std::lock_guard<std::mutex> lk(sync_map_mutex_);
         sync_objects_.erase(a[0]);
         return TRUE_VAL;
@@ -311,25 +318,6 @@ void WinCEApi::registerKernel() {
 
     L.registerApi("coredll.dll", "GetModuleHandleW", [this](uint32_t* a, int n) -> uint32_t {
         if (a[0] == 0) return loader_.getImageBase();
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "LoadLibraryW", [this](uint32_t* a, int n) -> uint32_t {
-        if (!a[0]) return 0;
-        const char16_t* wname = (const char16_t*)GPTR(a[0]);
-        std::string name;
-        while (*wname && *wname < 128) { name += (char)*wname; wname++; }
-        LOGI("LoadLibraryW: %s", name.c_str());
-
-        std::string path = vfs_.resolve(name);
-        if (loader_.loadDll(path, name)) {
-            return loader_.getImageBase(); // return main module base as handle
-        }
-        return 0;
-    });
-
-    L.registerApi("coredll.dll", "GetProcAddressW", [this](uint32_t* a, int n) -> uint32_t {
-        LOGI("GetProcAddressW stub: module=0x%08X", a[0]);
         return 0;
     });
 
@@ -745,17 +733,8 @@ void WinCEApi::registerMisc() {
         return 0;
     });
 
-    L.registerApi("coredll.dll", "LoadLibraryW", [this](uint32_t* a, int n) -> uint32_t {
-        LOGW("LoadLibraryW - stubbed");
-        return 0;
-    });
-
     L.registerApi("coredll.dll", "FreeLibrary", [this](uint32_t* a, int n) -> uint32_t {
         return TRUE_VAL;
-    });
-
-    L.registerApi("coredll.dll", "GetProcAddressW", [this](uint32_t* a, int n) -> uint32_t {
-        return 0;
     });
 
     L.registerApi("coredll.dll", "GetCommandLineW", [this](uint32_t* a, int n) -> uint32_t {
@@ -1243,16 +1222,24 @@ void WinCEApi::registerMisc() {
 
     // Memory mapping stubs
     L.registerApi("coredll.dll", "CreateFileMappingW", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
+        const uint32_t handle = allocHandle();
+        if (open_files_.count(a[0])) file_maps_[handle] = {dup((int)(a[0] - 0x3000)), a[4], (a[2] & 0xFF) == 4};
+        return handle;
     });
     L.registerApi("coredll.dll", "MapViewOfFile", [this](uint32_t* a, int n) -> uint32_t {
+        auto map = file_maps_.find(a[0]);
+        if (map != file_maps_.end()) {
+            const uint32_t view = emu_.mapFile(map->second.fd, a[3], a[4] ? a[4] : map->second.size, map->second.write);
+            LOGI("MapViewOfFile: handle=0x%X offset=0x%X size=0x%X = %08X", a[0], a[3], a[4], view);
+            return view;
+        }
         uint32_t sz = a[4] ? a[4] : 4096;
         uint32_t addr = emu_.guestAlloc(sz);
         if (addr) memset(GPTR(addr), 0, sz);
         return addr;
     });
     L.registerApi("coredll.dll", "UnmapViewOfFile", [this](uint32_t* a, int n) -> uint32_t {
-        emu_.guestFree(a[0]);
+        if (!emu_.unmapFile(a[0])) emu_.guestFree(a[0]);
         return TRUE_VAL;
     });
     L.registerApi("coredll.dll", "FlushFileBuffers", [this](uint32_t* a, int n) -> uint32_t {
@@ -1608,42 +1595,6 @@ void WinCEApi::registerMisc() {
         emu_.waitBlock(DynarmicEmu::kInfinite);
         return -1;
     });
-
-    // --- MNSearch_DLL stubs ---
-    L.registerApi("MNSearch_DLL.dll", "IS_Create", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_InitEngine", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_ExecuteQuery", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetListInfo", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetDetail", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetKey", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetMode", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetFilter", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetFilterList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFilter", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetOption", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_DeleteKey", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SelectionCriteria", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityListScroll", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetFacilityGasList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetFacilityGasList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetSubList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetJmp", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetAdminCode", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetRouteLink", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetUserPoiList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetJibunKey", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_SetJibunKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_GetJibunKeyword", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Name_ExecuteQuery", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Jibun_ExecuteQuery", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_GetList", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_GetListInfo", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Name_GetDetail", [this](uint32_t* a, int n) -> uint32_t { return 0; });
-    L.registerApi("MNSearch_DLL.dll", "IS_Voice_Jibun_GetDetail", [this](uint32_t* a, int n) -> uint32_t { return 0; });
 
     // --- Mozen.dll (TTS/TPEG engine) ---
     L.registerApi("Mozen.dll", "?InitMozen@@YAPAXPAX@Z", [this](uint32_t* a, int n) -> uint32_t {

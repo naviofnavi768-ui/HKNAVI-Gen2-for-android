@@ -1,6 +1,7 @@
 #pragma once
 #include "pe_loader.h"
 #include "wince_gdi.h"
+#include "keyword_input.h"
 #include <string>
 #include <cstdio>
 #include <functional>
@@ -79,6 +80,8 @@ private:
     void registerWindow();
     void registerTimers();
     void registerText();
+    void registerSearch();
+    void registerCrt();
     void registerComm();
     void registerMisc();
     void registerOpenGL();
@@ -123,7 +126,7 @@ private:
     std::vector<GuestCall> out_calls_;
     std::function<uint32_t(uint32_t)> out_then_;
     std::unordered_map<uint32_t, std::function<uint32_t(uint32_t)>> out_lists_;
-    void registerCallOut(const char* name, std::function<uint32_t(uint32_t*)> handler);
+    void registerCallOut(const char* name, std::function<uint32_t(uint32_t*)> handler, const char* dll = "coredll.dll");
     void callGuest(uint32_t func, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
     void callWindow(uint32_t hwnd, uint32_t msg, uint32_t wparam, uint32_t lparam);
     void flushGuestCalls(uint32_t* a);
@@ -183,6 +186,14 @@ private:
 
     std::unordered_map<uint32_t, uint32_t> thread_stacks_; // tid -> allocation
     std::unordered_set<uint32_t> open_files_;
+    struct FileMap { int fd; uint32_t size; bool write; };
+    std::unordered_map<uint32_t, FileMap> file_maps_;
+
+    // Destination search, see wince_search.cpp
+    KeywordInput keyword_;
+    bool keyword_key_ = false, keyword_was_empty_ = false;
+    uint32_t search_mode_ = 0;
+    void callDllMains();
 
     // Cooperative threading: queued thread entries to run during Wait/Sleep
     struct PendingThread {

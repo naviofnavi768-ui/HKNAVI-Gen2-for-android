@@ -1,4 +1,6 @@
 #include "dynarmic_emu.h"
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <android/log.h>
 #include <cstring>
 #include <algorithm>
@@ -607,7 +609,52 @@ uint32_t DynarmicEmu::hostToGuest(const void* host_ptr) const {
             return r.base + (uint32_t)(p - start);
         }
     }
+    for (auto& [base, view] : file_views_)
+        if (p >= view.host && p < view.host + view.size) return base + (uint32_t)(p - view.host);
     return 0;
+}
+
+uint32_t DynarmicEmu::findFree(uint32_t size, uint32_t from, uint32_t to) const {
+    size = (size + 0xFFFF) & ~0xFFFFu;
+    uint32_t start = (from + 0xFFFF) & ~0xFFFFu;
+    for (uint32_t at = start; size && at < to; at += 0x1000) {
+        if ((*page_table_)[at >> 12]) { start = (at + 0x10000) & ~0xFFFFu; at = start - 0x1000; continue; }
+        if (at + 0x1000 - start >= size) return start;
+    }
+    return 0;
+}
+
+uint32_t DynarmicEmu::mapFile(int fd, uint32_t offset, uint32_t size, bool write) {
+    struct stat st;
+    if (fstat(fd, &st) != 0) return 0;
+    if (!size) size = st.st_size > offset ? (uint32_t)std::min<int64_t>(st.st_size - offset, 0x30000000) : 0;
+    if (!size || size > 0x30000000) return 0;
+    if (write && (int64_t)offset + size > st.st_size && ftruncate(fd, (off_t)offset + size) == 0) st.st_size = (off_t)offset + size;
+    const uint32_t skip = offset & 0xFFF, total = (size + skip + 0xFFF) & ~0xFFFu;
+    // Below the heap; DLLs are loaded lower
+    const uint32_t base = findFree(total, 0x20000000, 0x50000000);
+    if (!base) { LOGW("No room to map a file of %u bytes", size); return 0; }
+    auto* host = (uint8_t*)mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (host == MAP_FAILED) return 0;
+    // Pages after the end of the file stay plain memory
+    const int64_t in_file = std::min<int64_t>(total, st.st_size - (offset - skip));
+    if (in_file > 0 && mmap(host, (size_t)in_file, PROT_READ | PROT_WRITE,
+                            MAP_FIXED | (write ? MAP_SHARED : MAP_PRIVATE), fd, offset - skip) == MAP_FAILED) {
+        munmap(host, total);
+        return 0;
+    }
+    for (uint32_t off = 0; off < total; off += 0x1000) (*page_table_)[(base + off) >> 12] = host + off;
+    file_views_[base] = {host, total, skip};
+    return base + skip;
+}
+
+bool DynarmicEmu::unmapFile(uint32_t addr) {
+    auto it = file_views_.find(addr & ~0xFFFu);
+    if (it == file_views_.end()) return false;
+    for (uint32_t off = 0; off < it->second.size; off += 0x1000) (*page_table_)[(it->first + off) >> 12] = nullptr;
+    munmap(it->second.host, it->second.size);
+    file_views_.erase(it);
+    return true;
 }
 
 void DynarmicEmu::stop() {

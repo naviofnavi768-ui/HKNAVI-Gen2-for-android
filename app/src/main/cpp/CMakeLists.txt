@@ -31,6 +31,8 @@ add_library(naviemu SHARED
     wince_api.cpp
     wince_window.cpp
     wince_text.cpp
+    wince_search.cpp
+    wince_crt.cpp
     wince_gdi.cpp
     vfs.cpp
     gps_bridge.cpp

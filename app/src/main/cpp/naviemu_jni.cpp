@@ -158,7 +158,8 @@ Java_com_euavn_naviemu_NaviEngine_nativeInit(JNIEnv* env, jobject thiz,
     g_loader->addDllSearchDir(data_dir + "/DiskA/windows");
     g_loader->addDllSearchDir(data_dir + "/DiskA/Windows");
     g_loader->addDllSearchDir(data_dir + "/DiskA/Application/Navi");
-    g_loader->addDllSearchDir(data_dir);
+    for (const char* dir : {"/DiskA/application/navi", "/DiskA/application", "/DiskA", "/DiskA2", "/DiskA3/navi", "/DiskA3", ""})
+        g_loader->addDllSearchDir(data_dir + dir);
     g_api = new WinCEApi(*g_loader, *g_vfs, *g_gps, *g_emu);
     g_api->registerAll();
 

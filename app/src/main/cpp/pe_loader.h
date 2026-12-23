@@ -1,8 +1,10 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 
 // PE format structures for WinCE ARM binaries
@@ -103,7 +105,14 @@ public:
     ~PELoader();
 
     bool load(const std::string& path, const std::string& name = "");
-    bool loadDll(const std::string& path, const std::string& name);
+    // Load a DLL found by its name in the search folders. Returns its base address, or 0.
+    uint32_t loadDll(const std::string& name);
+    // Use the file for this import instead of our own functions, where there is a file
+    void useRealDll(const std::string& name);
+    // Entry points of the DLLs loaded since the last call: base and address, in calling order
+    std::vector<std::pair<uint32_t, uint32_t>> takeDllEntries() { return std::exchange(dll_entries_, {}); }
+    // Address of a function a loaded DLL exports, by name or (with an empty name) ordinal, or 0
+    uint32_t getExport(uint32_t module_base, const std::string& name, uint32_t ordinal) const;
     void registerApi(const std::string& dll, const std::string& func, ApiFunction handler);
     // Implement an API with ARM code executed by the guest itself
     void registerNative(const std::string& dll, const std::string& func, const std::vector<uint32_t>& code);
@@ -133,6 +142,13 @@ private:
     const std::unordered_map<uint32_t, std::string>& ordinalNames(const std::string& dll_lower);
     std::vector<std::string> dll_dirs_;
     std::unordered_map<std::string, std::unordered_map<uint32_t, std::string>> ordinal_cache_;
+
+    std::vector<std::string> real_dlls_;
+    std::unordered_set<std::string> dll_tried_;
+    std::vector<std::pair<uint32_t, uint32_t>> dll_entries_;
+    std::string findDll(const std::string& name) const;
+    const LoadedModule* exe() const;
+    uint32_t entryAddress(const LoadedModule& mod) const;
 
     bool parseAndLoad(const uint8_t* file_data, size_t file_size, LoadedModule& mod);
     bool resolveImports(LoadedModule& mod);

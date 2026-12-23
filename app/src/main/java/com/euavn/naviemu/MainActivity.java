@@ -251,7 +251,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (exePath != null) {
             statusText.setText("Starting: " + exePath);
             NaviEngine.nativeStart(exePath);
-            voicePlayer = new VoicePlayer(dataPath);
+            voicePlayer = new VoicePlayer(this, dataPath);
             startStatusPolling();
         } else {
             statusText.setText("Put navi files in: " + dataPath + "/DiskA/");

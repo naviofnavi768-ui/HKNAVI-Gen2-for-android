@@ -90,7 +90,7 @@ void WinCEApi::flushGuestCalls(uint32_t* a) {
 
 // Register an API whose handler may use callGuest. out_then_ receives the last call's result
 // and returns the API's result; without it the handler's own return value is used.
-void WinCEApi::registerCallOut(const char* name, std::function<uint32_t(uint32_t*)> handler) {
+void WinCEApi::registerCallOut(const char* name, std::function<uint32_t(uint32_t*)> handler, const char* dll) {
     static uint32_t next_svc = kCallOutDone + 1;
     const uint32_t svc = next_svc++;
     emu_.registerSvc(svc, [this, handler](uint32_t* a, int) -> uint32_t {
@@ -100,7 +100,7 @@ void WinCEApi::registerCallOut(const char* name, std::function<uint32_t(uint32_t
     }, name);
     auto code = k_call_out;
     code[0] = 0xEF000000 | svc;
-    loader_.registerNative("coredll.dll", name, code);
+    loader_.registerNative(dll, name, code);
 }
 
 void WinCEApi::setWindowPos(uint32_t hwnd, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -191,6 +191,7 @@ uint32_t WinCEApi::voiceReceive(uint32_t msg, uint32_t copydata) {
     if (p[2] == 2 && cds[1] >= 5) {
         const uint32_t count = (p[3] >> 3) & 0x1F;
         std::string ids;
+        voice_.push_back(1); // a new announcement
         for (uint32_t i = 0; i < count && 5 + (i + 1) * 6 <= cds[1]; i++) {
             int32_t id;
             memcpy(&id, p + 5 + i * 6 + 2, 4);
