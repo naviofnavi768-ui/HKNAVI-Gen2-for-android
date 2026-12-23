@@ -180,7 +180,8 @@ uint32_t WinCEApi::headUnitReceive(uint32_t msg, uint32_t copydata) {
 // --- Voice ---
 // The program has no sound output of its own. It sends the ids of recorded phrases to SAFPlayer.exe:
 // D1, number of bytes after this one, command, data. Command 2 plays a list: a 16-bit header
-// with the number of phrases in bits 3-7, then a 16-bit flag and a 32-bit id for each.
+// with the priority in bits 0-2, the number of phrases in bits 3-7 and bit 8 set for a repeating
+// speeding alert, then a 16-bit archive number and a 32-bit id for each. See VoicePlayer.java.
 
 uint32_t WinCEApi::voiceReceive(uint32_t msg, uint32_t copydata) {
     if (msg != 0x004A /*WM_COPYDATA*/ || !copydata) return 0;
@@ -189,23 +190,25 @@ uint32_t WinCEApi::voiceReceive(uint32_t msg, uint32_t copydata) {
     if (!p || cds[1] < 3 || p[0] != 0xD1) return 0;
     std::lock_guard<std::mutex> lock(msg_mutex_);
     if (p[2] == 2 && cds[1] >= 5) {
-        const uint32_t count = (p[3] >> 3) & 0x1F;
+        const uint32_t header = p[3] | p[4] << 8, count = std::min((header >> 3) & 0x1F, (cds[1] - 5) / 6);
         std::string ids;
-        voice_.push_back(1); // a new announcement
-        for (uint32_t i = 0; i < count && 5 + (i + 1) * 6 <= cds[1]; i++) {
+        if (voice_.size() > 512) voice_.clear(); // nobody listens
+        voice_.insert(voice_.end(), {1, (int32_t)header, (int32_t)count});
+        for (uint32_t i = 0; i < count; i++) {
+            const uint8_t* phrase = p + 5 + i * 6;
             int32_t id;
-            memcpy(&id, p + 5 + i * 6 + 2, 4);
+            memcpy(&id, phrase + 2, 4);
+            voice_.push_back(phrase[0] | phrase[1] << 8);
             voice_.push_back(id);
-            char b[12];
-            snprintf(b, sizeof b, " %08X", id);
+            char b[16];
+            snprintf(b, sizeof b, " %s%08X", phrase[0] & 1 ? "u:" : "", id);
             ids += b;
         }
-        LOGI("Voice: play%s", ids.c_str());
+        LOGI("Voice: play %04X%s", header, ids.c_str());
     } else {
         LOGI("Voice: command %d", p[2]); // 3: stop, 4: mute
         voice_.assign(1, 0);
     }
-    if (voice_.size() > 64) voice_.erase(voice_.begin(), voice_.end() - 64);
     return TRUE_VAL;
 }
 

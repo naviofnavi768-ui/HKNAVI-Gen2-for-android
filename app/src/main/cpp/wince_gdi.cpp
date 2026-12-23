@@ -506,7 +506,19 @@ Gdi::Metrics Gdi::metrics(uint32_t h) {
     return m;
 }
 
+// The search DLL returns an unfinished syllable as a conjoining jamo (U+1100...), which many fonts
+// lack or draw off its place. Use the jamo that stands alone.
+static uint32_t standaloneJamo(uint32_t ch) {
+    static constexpr char16_t kLead[] = u"ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+    static constexpr char16_t kTail[] = u"ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
+    if (ch >= 0x1100 && ch <= 0x1112) return kLead[ch - 0x1100];
+    if (ch >= 0x1161 && ch <= 0x1175) return ch - 0x1161 + 0x314F;
+    if (ch >= 0x11A8 && ch <= 0x11C2) return kTail[ch - 0x11A8];
+    return ch;
+}
+
 const Gdi::Glyph& Gdi::glyph(const Metrics& m, uint32_t ch) {
+    ch = standaloneJamo(ch);
     const auto key = std::make_tuple((int)(m.sx * 65536), (int)(m.sy * 65536), (int)m.bold | m.italic << 1, ch);
     auto it = glyphs_.find(key);
     if (it != glyphs_.end()) return it->second;

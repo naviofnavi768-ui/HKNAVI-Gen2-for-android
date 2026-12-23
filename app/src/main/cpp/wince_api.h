@@ -70,7 +70,7 @@ public:
     void postTouch(int action, float x, float y);
     // Queue a message from the car's main program: device, length, function, data. At least 4 bytes.
     void headUnitSend(std::vector<uint8_t> bytes);
-    // Ids of the voice phrases to play since the last call; 0 means stop what is playing
+    // What to play since the last call. 0: stop; 1, header, count, count * (archive, id): play
     std::vector<int32_t> takeVoice();
 
 private:

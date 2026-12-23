@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <cwctype>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -240,6 +241,13 @@ void WinCEApi::registerCrt() {
     add("_isnan", [](uint32_t* a, int) -> uint32_t { return std::isnan(real(a)); });
     add("_finite", [](uint32_t* a, int) -> uint32_t { return std::isfinite(real(a)); });
 
+    for (const char* n : {"__rt_udiv64by64", "__rt_urem64by64"}) add(n, [rem = n[6] == 'r'](uint32_t* a, int) -> uint32_t {
+        const uint64_t x = (uint64_t)a[1] << 32 | a[0], y = (uint64_t)a[3] << 32 | a[2];
+        const uint64_t r = !y ? 0 : rem ? x % y : x / y;
+        a[1] = (uint32_t)(r >> 32);
+        return (uint32_t)r;
+    });
+
     // Memory
     add("??_U@YAPAXI@Z", [this](uint32_t* a, int) -> uint32_t { return emu_.guestAlloc(a[0] ? a[0] : 1); });
     add("??_V@YAXPAX@Z", [this](uint32_t* a, int) -> uint32_t { emu_.guestFree(a[0]); return 0; });
@@ -299,6 +307,46 @@ void WinCEApi::registerCrt() {
         uint64_t x, y;
         memcpy(&x, GPTR(a[0]), 8); memcpy(&y, GPTR(a[1]), 8);
         return x < y ? -1 : x > y;
+    });
+    add("GetFileInformationByHandle", [this](uint32_t* a, int) -> uint32_t {
+        struct stat st;
+        if (!a[1] || fstat((int)(a[0] - 0x3000), &st) != 0) return 0;
+        uint32_t info[13] = {0x80 /*FILE_ATTRIBUTE_NORMAL*/};
+        const uint64_t t = ((uint64_t)st.st_mtime + 11644473600ull) * 10000000;
+        for (int i : {1, 3, 5}) memcpy(info + i, &t, 8);
+        info[8] = (uint32_t)((uint64_t)st.st_size >> 32);
+        info[9] = (uint32_t)st.st_size;
+        info[10] = 1;
+        info[12] = (uint32_t)st.st_ino;
+        memcpy(GPTR(a[1]), info, sizeof info);
+        return 1;
+    });
+    // SYSTEMTIME: year, month, day of week, day, hour, minute, second, ms
+    add("SystemTimeToFileTime", [this](uint32_t* a, int) -> uint32_t {
+        uint16_t s[8];
+        memcpy(s, GPTR(a[0]), 16);
+        tm t{};
+        t.tm_year = s[0] - 1900; t.tm_mon = s[1] - 1; t.tm_mday = s[3];
+        t.tm_hour = s[4]; t.tm_min = s[5]; t.tm_sec = s[6];
+        const uint64_t f = (uint64_t)((int64_t)timegm(&t) + 11644473600ll) * 10000000 + s[7] * 10000ull;
+        memcpy(GPTR(a[1]), &f, 8);
+        return 1;
+    });
+    add("FileTimeToSystemTime", [this](uint32_t* a, int) -> uint32_t {
+        uint64_t f;
+        memcpy(&f, GPTR(a[0]), 8);
+        const time_t seconds = (time_t)((int64_t)(f / 10000000) - 11644473600ll);
+        tm t{};
+        gmtime_r(&seconds, &t);
+        const uint16_t s[8] = {(uint16_t)(t.tm_year + 1900), (uint16_t)(t.tm_mon + 1), (uint16_t)t.tm_wday, (uint16_t)t.tm_mday,
+                               (uint16_t)t.tm_hour, (uint16_t)t.tm_min, (uint16_t)t.tm_sec, (uint16_t)(f / 10000 % 1000)};
+        memcpy(GPTR(a[1]), s, 16);
+        return 1;
+    });
+    // GetTimeZoneInformation reports no offset, so local time is the same
+    for (const char* n : {"FileTimeToLocalFileTime", "LocalFileTimeToFileTime"}) add(n, [this](uint32_t* a, int) -> uint32_t {
+        memmove(GPTR(a[1]), GPTR(a[0]), 8);
+        return 1;
     });
     add("GetFileTime", [this](uint32_t* a, int) -> uint32_t {
         struct stat st;

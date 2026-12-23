@@ -1,92 +1,122 @@
 package com.euavn.naviemu;
 
 import android.content.Context;
+import android.media.AudioFormat;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
+import android.media.AudioTrack;
 import android.media.ToneGenerator;
 import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.util.ArrayDeque;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Timer;
 import java.util.TimerTask;
 
 /**
- * Stands in for the car's SAFPlayer.exe, which plays recorded phrases by number.
- * Plays voice/XXXXXXXX.wav (or .mp3, .ogg) from the data folder. A phrase without a file
- * is spoken by the phone's text-to-speech voice as far as its meaning is known. When nothing in
- * an announcement can be played or spoken there is a short beep, at most one in five seconds.
+ * Stands in for the car's SAFPlayer.exe, which plays recorded phrases by number. Uses the car's
+ * recordings in DiskA2/map/RG_ADPCM. Without them the phone's text-to-speech voice says the
+ * announcements whose meaning is known, and a short beep marks the others.
  */
 class VoicePlayer {
     private static final String TAG = "NaviEmu";
+    // The program repeats a speeding alert for as long as it lasts
+    private static final int ALERT_MS = 1300;
 
-    private final String dataPath;
     private final Timer timer = new Timer("voice");
-    private final ArrayDeque<File> queue = new ArrayDeque<>();
-    private MediaPlayer player;
+    private final VoiceArchive[] archives = new VoiceArchive[2];
+    private volatile Playback playing;
     private ToneGenerator tone;
-
     private TextToSpeech speech;
     private boolean speechReady; // a Korean voice is available
-    private long lastBeep;
+    private long lastBeep, lastAlert;
 
     VoicePlayer(Context context, String dataPath) {
-        this.dataPath = dataPath;
-        speech = new TextToSpeech(context.getApplicationContext(), this::speechStarted);
+        File dir = new File(dataPath, "DiskA2/map/RG_ADPCM");
+        String[] names = {"general", "unique"};
+        for (int i = 0; i < 2; i++) {
+            try {
+                archives[i] = new VoiceArchive(dir, names[i]);
+                Log.i(TAG, "Voice: " + names[i] + " has " + archives[i].count() + " phrases");
+            } catch (IOException e) {
+                Log.w(TAG, "Voice: no " + names[i] + " recordings: " + e.getMessage());
+            }
+        }
+        if (archives[0] == null) {
+            String[] files = dir.list();
+            Log.w(TAG, "Voice: " + dir + ": " + (files == null ? "no such folder" : Arrays.toString(files)));
+        }
         try {
             tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
         } catch (RuntimeException e) {
             Log.w(TAG, "No tone generator", e);
         }
-        timer.schedule(new TimerTask() {
-            @Override
-            public void run() { listVoiceFiles(); }
-        }, 3000);
+        speech = new TextToSpeech(context.getApplicationContext(), this::speechStarted);
         timer.schedule(new TimerTask() {
             @Override
             public void run() { poll(); }
-        }, 1000, 100);
+        }, 1000, 50);
     }
 
     private synchronized void speechStarted(int status) {
         if (speech == null) return;
         int korean = status == TextToSpeech.SUCCESS ? speech.setLanguage(Locale.KOREAN) : status;
         speechReady = status == TextToSpeech.SUCCESS && korean >= TextToSpeech.LANG_AVAILABLE;
-        Log.i(TAG, "Voice: text to speech status " + status + ", Korean " + korean
-                + ", engine " + speech.getDefaultEngine());
+        Log.i(TAG, "Voice: text to speech status " + status + ", Korean " + korean);
     }
 
-    // 0: stop, 1: the ids of a new announcement follow
+    // 0: stop. 1, header, number of phrases, then archive and id of each: play.
     private synchronized void poll() {
-        int[] ids = NaviEngine.nativeTakeVoice();
-        for (int i = 0; ids != null && i < ids.length; ) {
-            int end = i + 1;
-            while (end < ids.length && ids[end] != 0 && ids[end] != 1) end++;
-            if (ids[i] == 0) silence();
-            int from = ids[i] == 0 || ids[i] == 1 ? i + 1 : i;
-            if (end > from) announce(Arrays.copyOfRange(ids, from, end));
-            i = end;
+        Playback p = playing;
+        long now = SystemClock.elapsedRealtime();
+        if (p != null && p.alert && now - lastAlert > ALERT_MS) p.stopPlaying();
+
+        int[] m = NaviEngine.nativeTakeVoice();
+        for (int i = 0; m != null && i < m.length; ) {
+            if (m[i] != 1) { silence(); i++; continue; }
+            int header = m[i + 1], count = m[i + 2];
+            int[] from = new int[count], ids = new int[count];
+            for (int k = 0; k < count; k++) { from[k] = m[i + 3 + k * 2] & 1; ids[k] = m[i + 4 + k * 2]; }
+            i += 3 + count * 2;
+            announce(header & 7, (header & 0x100) != 0, from, ids);
         }
-        if (player == null && !queue.isEmpty()) play(queue.poll());
     }
 
-    private void announce(int[] ids) {
-        int files = queue.size();
-        for (int id : ids) {
-            File file = find(id);
-            if (file != null) queue.add(file);
+    private void announce(int priority, boolean alert, int[] from, int[] ids) {
+        long now = SystemClock.elapsedRealtime();
+        Playback old = playing;
+        if (old != null && old.priority > priority) return;
+        boolean repeated = alert && now - lastAlert <= ALERT_MS;
+        if (alert) lastAlert = now;
+        if (repeated && (old == null || old.alert)) return;
+
+        ByteArrayOutputStream sound = new ByteArrayOutputStream();
+        for (int i = 0; i < ids.length; i++) {
+            VoiceArchive archive = archives[from[i]];
+            if (archive == null) continue;
+            try {
+                if (!archive.read(ids[i], sound))
+                    Log.w(TAG, String.format("Voice: phrase %08X is not in archive %d", ids[i], from[i]));
+            } catch (IOException e) {
+                Log.w(TAG, String.format("Voice: phrase %08X: ", ids[i]) + e.getMessage());
+            }
         }
-        if (queue.size() > files) return;
+        if (old != null) old.stopPlaying();
+        if (sound.size() > 0) {
+            if (speechReady) speech.stop();
+            playing = new Playback(sound.toByteArray(), priority, alert);
+            playing.start();
+            return;
+        }
+
         String text = VoicePhrases.sentence(ids);
         Log.i(TAG, "Voice: say \"" + text + "\"" + (speechReady ? "" : " (no Korean voice)"));
         if (speechReady && !text.isEmpty()
                 && speech.speak(text, TextToSpeech.QUEUE_ADD, null, "navi") == TextToSpeech.SUCCESS) return;
-        long now = SystemClock.elapsedRealtime();
         if (tone != null && now - lastBeep > 5000) {
             lastBeep = now;
             tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 250);
@@ -94,47 +124,17 @@ class VoicePlayer {
     }
 
     private void silence() {
-        queue.clear();
-        stop();
+        Playback p = playing;
+        if (p != null) p.stopPlaying();
+        playing = null;
+        lastAlert = 0;
         if (speechReady) speech.stop();
-    }
-
-    private File find(int id) {
-        for (String ext : new String[]{".wav", ".mp3", ".ogg"}) {
-            File file = new File(dataPath, "voice/" + String.format("%08X", id) + ext);
-            if (file.exists()) return file;
-        }
-        return null;
-    }
-
-    private void play(File file) {
-        try {
-            player = new MediaPlayer();
-            player.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            player.setOnCompletionListener(p -> finished());
-            player.setOnErrorListener((p, what, extra) -> { finished(); return true; });
-            player.setDataSource(file.getPath());
-            player.prepare();
-            player.start();
-        } catch (Exception e) {
-            Log.w(TAG, "Cannot play " + file, e);
-            stop();
-        }
-    }
-
-    private synchronized void finished() {
-        stop();
-        if (!queue.isEmpty()) play(queue.poll());
-    }
-
-    private void stop() {
-        if (player != null) player.release();
-        player = null;
     }
 
     synchronized void close() {
         timer.cancel();
-        stop();
+        silence();
+        for (VoiceArchive a : archives) if (a != null) a.close();
         if (speech != null) speech.shutdown();
         speech = null;
         speechReady = false;
@@ -142,32 +142,50 @@ class VoicePlayer {
         tone = null;
     }
 
-    // Writes to the log which files may hold the recorded phrases, to find out their format
-    private void listVoiceFiles() {
-        int[] left = {150};
-        list(new File(dataPath), 0, false, left);
-    }
+    /** One announcement being played. An alert starts over until it is stopped. */
+    private class Playback extends Thread {
+        final int priority;
+        final boolean alert;
+        private final byte[] sound;
+        private volatile boolean stopped;
 
-    private void list(File dir, int depth, boolean all, int[] left) {
-        File[] files = dir.listFiles();
-        if (files == null || depth > 7) return;
-        for (File f : files) {
-            if (left[0] <= 0) return;
-            String name = f.getName().toLowerCase();
-            boolean match = all || name.matches(".*(saf|voice|sound|guid|speech|tts).*|.*[.](wav|pcm|snd|adp|mp3|ogg)");
-            if (f.isDirectory()) {
-                list(f, depth + 1, match, left);
-            } else if (match) {
-                left[0]--;
-                StringBuilder head = new StringBuilder();
-                try (FileInputStream in = new FileInputStream(f)) {
-                    byte[] b = new byte[16];
-                    int n = in.read(b);
-                    for (int i = 0; i < n; i++) head.append(String.format("%02X ", b[i]));
-                } catch (Exception e) {
-                    head.append(e.getMessage());
-                }
-                Log.i(TAG, "Voice file? " + f.getPath() + " " + f.length() + " bytes: " + head);
+        Playback(byte[] sound, int priority, boolean alert) {
+            super("voice-play");
+            this.sound = sound;
+            this.priority = priority;
+            this.alert = alert;
+        }
+
+        void stopPlaying() { stopped = true; }
+
+        @Override
+        public void run() {
+            AudioTrack track = null;
+            try {
+                int buffer = Math.max(16384, AudioTrack.getMinBufferSize(VoiceArchive.RATE,
+                        AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT));
+                track = new AudioTrack(AudioManager.STREAM_MUSIC, VoiceArchive.RATE,
+                        AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, buffer, AudioTrack.MODE_STREAM);
+                track.play();
+                int frames = 0;
+                do {
+                    for (int at = 0; at < sound.length && !stopped; ) {
+                        int n = track.write(sound, at, Math.min(4096, sound.length - at));
+                        if (n <= 0) throw new IllegalStateException("write: " + n);
+                        at += n;
+                        frames += n / 2;
+                    }
+                } while (alert && !stopped);
+                // Wait for the rest in the buffer; short sounds start only with stop()
+                if (!stopped) track.stop();
+                long end = SystemClock.elapsedRealtime() + buffer * 500L / VoiceArchive.RATE + 300;
+                while (!stopped && track.getPlaybackHeadPosition() < frames && SystemClock.elapsedRealtime() < end)
+                    SystemClock.sleep(20);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Voice: cannot play", e);
+            } finally {
+                if (track != null) track.release();
+                synchronized (VoicePlayer.this) { if (playing == this) playing = null; }
             }
         }
     }
