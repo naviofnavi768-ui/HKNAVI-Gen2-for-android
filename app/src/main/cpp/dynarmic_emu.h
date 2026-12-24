@@ -157,6 +157,9 @@ public:
     uint32_t svcArg(int i);
     // Return address of the API call being handled
     uint32_t svcCaller() const;
+    // Any register, for handlers that stand in for an instruction. r0 and r1 are set from the
+    // handler's result and a[1] instead.
+    uint32_t& guestReg(int i);
     uint32_t currentThread() const { return cur_tid_; }
     void setThreadExitHandler(std::function<void(uint32_t tid)> h) { thread_exit_handler_ = std::move(h); }
     void terminateThread(uint32_t tid);

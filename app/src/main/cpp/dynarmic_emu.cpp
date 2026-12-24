@@ -370,6 +370,7 @@ uint32_t DynarmicEmu::svcArg(int i) {
 }
 
 uint32_t DynarmicEmu::svcCaller() const { return jit_->Regs()[14]; }
+uint32_t& DynarmicEmu::guestReg(int i) { return jit_->Regs()[i]; }
 
 bool DynarmicEmu::waitBlock(uint32_t timeout_ms) {
     using namespace std::chrono;

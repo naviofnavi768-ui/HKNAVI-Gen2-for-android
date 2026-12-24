@@ -62,6 +62,8 @@ class WinCEApi {
 public:
     WinCEApi(PELoader& loader, VirtualFS& vfs, GpsBridge& gps, DynarmicEmu& emu);
     void registerAll();
+    // Change the loaded program to draw its map without a speed limit, see wince_smooth.cpp
+    void smoothMap();
     uint8_t* getFrame(int* w, int* h, bool force = false);
 
     DynarmicEmu& emu() { return emu_; }
@@ -152,7 +154,7 @@ private:
     std::vector<int32_t> voice_; // guarded by msg_mutex_
     uint32_t voiceReceive(uint32_t msg, uint32_t copydata);
 
-    uint32_t repaint_ms_ = 33;   // see GetMessageW
+    uint32_t repaint_ms_ = 16;   // see GetMessageW
     std::chrono::steady_clock::time_point repaint_start_{};
 
     // Timers
@@ -194,6 +196,7 @@ private:
     bool keyword_key_ = false, keyword_was_empty_ = false;
     uint32_t search_mode_ = 0;
     void callDllMains();
+
 
     // Cooperative threading: queued thread entries to run during Wait/Sleep
     struct PendingThread {

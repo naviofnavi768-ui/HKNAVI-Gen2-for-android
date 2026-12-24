@@ -1826,6 +1826,23 @@ uint8_t* WinCEApi::getFrame(int* w, int* h, bool force) {
     return frame_.data();
 }
 
+// Log how many pictures a second the map reaches, over periods in which it moves
+static void countMapFrame() {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point first{}, last{};
+    static int frames = 0;
+    const auto now = Clock::now();
+    if (now - last > std::chrono::milliseconds(500)) { first = now; frames = 0; }
+    last = now;
+    const double s = std::chrono::duration<double>(now - first).count();
+    if (s >= 5) {
+        LOGI("Map: %.1f pictures per second", frames / s);
+        first = now;
+        frames = 0;
+    }
+    frames++;
+}
+
 void WinCEApi::registerOpenGL() {
     auto& L = loader_;
 
@@ -1958,7 +1975,11 @@ void WinCEApi::registerOpenGL() {
     GL_FWD(glPointSize, gl1::glPointSize(u2f(a[0])));
 
     L.registerApi("libGLES_CM.dll", "eglSwapBuffers", [this](uint32_t* a, int n) -> uint32_t {
+        // Let the display take the previous picture first: drawing faster than it shows is wasted
+        if (gl1::ctx_ready && gl1::frame_ready.load(std::memory_order_acquire) && emu_.waitBlock(20)) return 0;
+        emu_.waitDone();
         gl1::ensureCurrent();
+        countMapFrame();
         static int sc = 0; if (++sc <= 5) LOGI("GL: eglSwapBuffers #%d (draws=%d)", sc, gl1::draw_count.load());
         gl1::logErrors("eglSwapBuffers");
         gl1::readback();

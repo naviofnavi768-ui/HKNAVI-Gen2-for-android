@@ -52,6 +52,8 @@ static void emuThread(std::string exe_path) {
         return;
     }
 
+    g_api->smoothMap();
+
     uint32_t entry = g_loader->getEntryPoint();
     uint32_t stack_top = STACK_BASE + STACK_SIZE - 16; // 16-byte aligned
 

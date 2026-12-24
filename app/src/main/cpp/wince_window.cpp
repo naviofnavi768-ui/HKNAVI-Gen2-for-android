@@ -614,7 +614,7 @@ void WinCEApi::registerWindow() {
         if (main && repaint_start_ != Clock::time_point{}) {
             // Spend at most a fifth of the time on the repaints below
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - repaint_start_).count();
-            repaint_ms_ = (uint32_t)std::clamp<int64_t>(ms * 4, 33, 250);
+            repaint_ms_ = (uint32_t)std::clamp<int64_t>(ms * 4, 16, 250);
             repaint_start_ = {};
         }
         if (nextMessage(msg, a[1], a[2], a[3], true)) {

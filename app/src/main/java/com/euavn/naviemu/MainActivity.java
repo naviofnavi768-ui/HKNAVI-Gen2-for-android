@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.util.Log;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,6 +54,7 @@ public class MainActivity extends Activity implements LocationListener {
 
         // Fullscreen immersive
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        useFastestDisplayMode();
         hideSystemUI();
 
         setContentView(R.layout.activity_main);
@@ -85,6 +87,21 @@ public class MainActivity extends Activity implements LocationListener {
 
         // Request permissions
         requestPermissions();
+    }
+
+    /** Phones with a 90 or 120 Hz display often run apps at 60 Hz unless asked. */
+    private void useFastestDisplayMode() {
+        Display display = getWindowManager().getDefaultDisplay();
+        Display.Mode best = display.getMode();
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == best.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == best.getPhysicalHeight()
+                    && mode.getRefreshRate() > best.getRefreshRate()) best = mode;
+        }
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        params.preferredDisplayModeId = best.getModeId();
+        getWindow().setAttributes(params);
+        Log.i("NaviEmu", "Display: " + best.getRefreshRate() + " Hz");
     }
 
     private void setupButtons() {
