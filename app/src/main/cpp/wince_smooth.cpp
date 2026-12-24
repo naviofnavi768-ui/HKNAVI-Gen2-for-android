@@ -33,7 +33,8 @@ struct CarMotion {
     Clock::time_point start{}, shown{};
     bool known = false, moving = false, arrived = false;
 
-    void target(int32_t nx, int32_t ny, float na) {
+    // longest: ms that the way to a position may take
+    void target(int32_t nx, int32_t ny, float na, double longest = 400) {
         const double interval = msSince(start);
         start = Clock::now();
         // Farther than a car gets in that time (1/1000 arc second is 3 cm): a new place, not a movement
@@ -43,7 +44,7 @@ struct CarMotion {
         from_x = x; from_y = y; from_a = a;
         to_x = nx; to_y = ny;
         turn = jump ? 0 : std::remainder(na - a, 360.0f);
-        duration = std::clamp(interval, 100.0, 400.0);
+        duration = std::clamp(interval, 100.0, longest);
         known = true;
         moving = from_x != to_x || from_y != to_y || turn != 0;
     }
@@ -58,6 +59,17 @@ struct CarMotion {
         shown = Clock::now();
     }
 };
+
+// Simulated drive. A timer looks for a new position and draws one picture for it. It now runs faster,
+// and the runs without a new position only move and draw the map.
+struct SimulatedDrive {
+    CarMotion car;
+    Clock::time_point begun{}, last{};
+    int32_t x = 0, y = 0;
+    float a = 0;
+    bool between = false; // this run has no new position
+};
+constexpr uint32_t kSimTimer = 0xD7625, kSimTimerMs = 200, kSimFlag = 0x4DDEEC;
 
 // Scrolling while a finger is held on the map
 struct Scroll {
@@ -86,8 +98,30 @@ void WinCEApi::smoothMap() {
     struct Patch { uint32_t addr, expected, replacement; ApiFunction run; };
     auto car = std::make_shared<CarMotion>();
     auto scroll = std::make_shared<Scroll>();
+    auto sim = std::make_shared<SimulatedDrive>();
+    auto simTimer = [this](uint32_t ms) {
+        std::lock_guard<std::mutex> lock(timer_mutex_);
+        for (auto& t : timers_) {
+            if (t.id != kSimTimer) continue;
+            t.interval_ms = ms;
+            t.next_fire = Clock::now() + std::chrono::milliseconds(ms);
+        }
+    };
     auto reg = [this](int i) -> uint32_t& { return emu_.guestReg(i); };
     auto literal = [this](uint32_t pc, uint32_t insn) { return emu_.read32(pc + 8 + (insn & 0xFFF)); };
+
+    auto moveSim = [=](uint32_t* a) -> uint32_t {
+        const int32_t x = (int32_t)a[1], y = (int32_t)reg(7);
+        const float angle = asFloat(reg(3));
+        CarMotion& c = sim->car;
+        if (!c.known || x != sim->x || y != sim->y || angle != sim->a) c.target(x, y, angle, 1200);
+        sim->x = x; sim->y = y; sim->a = angle;
+        c.step();
+        a[1] = (uint32_t)c.x;
+        reg(2) = (uint32_t)c.y;
+        reg(3) = asBits(c.a);
+        return a[0];
+    };
 
     std::vector<Patch> patches = {
         // Drawing the map ends with a pause until 100 ms have passed. r3: ms used so far.
@@ -100,6 +134,8 @@ void WinCEApi::smoothMap() {
         // Thread that moves the map with the car. It waited for the next position here ...
         {0x1219F0, 0xEB058C02, 0, [=, this](uint32_t* a, int) -> uint32_t {
             const uint32_t event = emu_.read32(a[0]);
+            // The program does not pass positions on during a simulated drive
+            if (car->moving && msSince(car->shown) > 1000) car->moving = false;
             // Leave half of the time to the rest of the program if drawing is slow
             const uint32_t pause = car->moving ? (uint32_t)std::clamp(msSince(car->shown) / 2, 4.0, 60.0)
                                                : DynarmicEmu::kInfinite;
@@ -114,6 +150,48 @@ void WinCEApi::smoothMap() {
             a[1] = (uint32_t)car->x;
             reg(2) = (uint32_t)car->y;
             reg(3) = asBits(car->a);
+            return a[0];
+        }},
+
+        // Simulated drive, function 11F668: r3 = whether there is a new position
+        {0x11F690, 0xE5993000, 0, [=, this](uint32_t* a, int) -> uint32_t {
+            const bool fresh = emu_.read32(kSimFlag) != 0;
+            sim->between = !fresh && sim->car.moving;
+            if (fresh || sim->between) sim->begun = sim->last = Clock::now();
+            else if (msSince(sim->last) > 3000) simTimer(kSimTimerMs); // the drive is over
+            reg(3) = fresh || sim->between;
+            return a[0];
+        }},
+        // ... the drive was ended
+        {0x11F6C4, 0xE3A04002, 0, [=](uint32_t* a, int) -> uint32_t {
+            sim->car.moving = false;
+            simTimer(kSimTimerMs);
+            reg(4) = 2;
+            return a[0];
+        }},
+        // ... r3 = positions since the last guidance update, which is due at every sixth
+        {0x11F824, 0xE5DE3000, 0, [=, this](uint32_t* a, int) -> uint32_t {
+            reg(3) = sim->between ? 0 : *emu_.getMemPtr(reg(14));
+            return a[0];
+        }},
+        {0x11FFD0, 0xE2833001, 0, [=, this](uint32_t* a, int) -> uint32_t {
+            reg(3) = *emu_.getMemPtr(reg(14)) + (sim->between ? 0 : 1);
+            return a[0];
+        }},
+        // ... bit 7: also update the guidance display
+        {0x11FFF4, 0xE1833C01, 0, [=](uint32_t* a, int) -> uint32_t {
+            reg(3) |= a[1] << 24;
+            if (sim->between) reg(3) &= ~0x80u;
+            return a[0];
+        }},
+        // ... passes the position to the map: r1 = r8 = x, r7 = y, r3 = angle
+        {0x11F844, 0xE1A02007, 0, [=](uint32_t* a, int) -> uint32_t { return moveSim(a); }},
+        {0x120054, 0xE1A02007, 0, [=](uint32_t* a, int) -> uint32_t { return moveSim(a); }},
+        // ... the end, where the flag is cleared
+        {0x1200A0, 0xE3A03000, 0, [=, this](uint32_t* a, int) -> uint32_t {
+            // Leave time to the rest of the program if drawing is slow
+            simTimer((uint32_t)std::clamp(msSince(sim->begun) / 2, 8.0, 60.0));
+            reg(3) = sim->between ? emu_.read32(kSimFlag) : 0; // one may have arrived meanwhile
             return a[0];
         }},
 
