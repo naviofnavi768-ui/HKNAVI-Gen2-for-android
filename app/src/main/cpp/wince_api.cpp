@@ -1255,12 +1255,6 @@ void WinCEApi::registerMisc() {
         return TRUE_VAL;
     });
 
-    L.registerApi("coredll.dll", "CreateRectRgn", [this](uint32_t* a, int n) -> uint32_t {
-        return allocHandle();
-    });
-    L.registerApi("coredll.dll", "RectInRegion", [this](uint32_t* a, int n) -> uint32_t {
-        return TRUE_VAL;
-    });
     L.registerApi("coredll.dll", "ExtEscape", [this](uint32_t* a, int n) -> uint32_t {
         return 0;
     });

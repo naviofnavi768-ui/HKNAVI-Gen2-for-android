@@ -140,6 +140,23 @@ uint32_t Gdi::brush(uint32_t color) {
     return add(o);
 }
 
+static GdiRect ordered(const GdiRect& r) {
+    return {std::min(r.l, r.r), std::min(r.t, r.b), std::max(r.l, r.r), std::max(r.t, r.b)};
+}
+
+uint32_t Gdi::region(GdiRect r) {
+    Object o{Object::REGION};
+    o.rect = ordered(r);
+    return add(o);
+}
+
+bool Gdi::rectInRegion(uint32_t rgn, GdiRect r) {
+    Object* o = object(rgn, Object::REGION);
+    if (!o) return false;
+    r = ordered(r);
+    return std::max(r.l, o->rect.l) < std::min(r.r, o->rect.r) && std::max(r.t, o->rect.t) < std::min(r.b, o->rect.b);
+}
+
 // LOGFONTW: height, width, escapement, orientation, weight, italic, ...
 uint32_t Gdi::font(const uint8_t* lf) {
     Object o{Object::FONT};
@@ -198,6 +215,7 @@ uint32_t Gdi::select(uint32_t hdc, uint32_t obj) {
         case Object::PEN: slot = &d->pen; def = stock(7); break;
         case Object::BRUSH: slot = &d->brush; def = stock(0); break;
         case Object::FONT: slot = &d->font; def = stock(13); break;
+        case Object::REGION: return 0;
     }
     const uint32_t old = *slot ? *slot : def;
     *slot = obj;
@@ -820,6 +838,13 @@ void WinCEApi::registerGdi() {
     api("CreatePen", [this](uint32_t* a) { return gdi_->pen(a[0], a[1], a[2]); });
     api("CreateSolidBrush", [this](uint32_t* a) { return gdi_->brush(a[0]); });
     api("CreateFontIndirectW", [this](uint32_t* a) { return a[0] ? gdi_->font(GPTR(a[0])) : 0; });
+    api("CreateRectRgn", [this](uint32_t* a) {
+        return gdi_->region({(int32_t)a[0], (int32_t)a[1], (int32_t)a[2], (int32_t)a[3]});
+    });
+    // The program ignores touches on windows that this reports to be under its zoom bar
+    api("RectInRegion", [this](uint32_t* a) -> uint32_t {
+        return a[1] && gdi_->rectInRegion(a[0], *(const GdiRect*)GPTR(a[1]));
+    });
     api("SetTextColor", [this](uint32_t* a) { return gdi_->setTextColor(a[0], a[1]); });
     api("SetBkColor", [this](uint32_t* a) { return gdi_->setBkColor(a[0], a[1]); });
     api("SetBkMode", [this](uint32_t* a) { return gdi_->setBkMode(a[0], a[1]); });

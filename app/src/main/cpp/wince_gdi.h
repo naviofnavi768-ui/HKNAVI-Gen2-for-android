@@ -35,6 +35,8 @@ public:
     uint32_t pen(uint32_t style, uint32_t width, uint32_t color);
     uint32_t brush(uint32_t color);
     uint32_t font(const uint8_t* logfont);
+    uint32_t region(GdiRect r);
+    bool rectInRegion(uint32_t rgn, GdiRect r); // true if they overlap
     uint32_t stock(uint32_t index);
     uint32_t select(uint32_t dc, uint32_t obj);
     uint32_t objectBits(uint32_t obj); // guest memory to free along with the object
@@ -75,11 +77,12 @@ private:
     };
     struct Font;
     struct Object {
-        enum Type { BITMAP, PEN, BRUSH, FONT } type;
+        enum Type { BITMAP, PEN, BRUSH, FONT, REGION } type;
         uint32_t color = 0, style = 0, width = 1;
         Bitmap bmp;
         int32_t height = 0, avg_width = 0;
         bool bold = false, italic = false;
+        GdiRect rect{};
     };
     struct Dc {
         bool memory = false;
