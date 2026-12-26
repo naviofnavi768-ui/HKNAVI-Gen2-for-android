@@ -2,7 +2,11 @@
 <!-- The buttons sit beside the navigation screen, never over it. A side column also
      leaves an area close to the screen's own 800x480 shape on wide phones.
      MainActivity.applyOrientation() moves them below the screen in portrait. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -75,3 +79,17 @@
             android:text="Initializing..." />
     </LinearLayout>
 </LinearLayout>
+
+    <!-- Shown for a moment when the app starts, while the navigation loads behind it -->
+    <TextView
+        android:id="@+id/splash"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:gravity="center"
+        android:text="Create By DoctorMoon"
+        android:textColor="#FFFFFF"
+        android:textSize="32sp"
+        android:textStyle="bold" />
+</FrameLayout>

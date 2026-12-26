@@ -58,6 +58,9 @@ public class MainActivity extends Activity implements LocationListener {
         hideSystemUI();
 
         setContentView(R.layout.activity_main);
+        final View splash = findViewById(R.id.splash);
+        splash.postDelayed(() -> splash.animate().alpha(0f).setDuration(500)
+                .withEndAction(() -> splash.setVisibility(View.GONE)), 2000);
 
         statusText = findViewById(R.id.status_text);
         glSurface = findViewById(R.id.gl_surface);
